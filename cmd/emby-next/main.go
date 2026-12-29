@@ -159,11 +159,16 @@ func runServe(args []string) int {
 
 	log.Info("emby-next listening", "addr", cfg.Addr, "version", version, "serverId", srv.ServerID(), "data", cfg.DataDir, "libraries", len(cfg.Libraries))
 	if os.Getenv("EMBYNEXT_SCAN_ON_START") == "1" {
-		go func() {
-			if _, err := sc.ScanAll(context.Background()); err != nil {
+		sc.StartScanAll(context.Background(), func(results []scanner.ScanResult, err error) {
+			if err != nil {
 				log.Error("startup scan failed", "error", err)
 			}
-		}()
+			for _, r := range results {
+				if r.Status != scanner.StatusCompleted {
+					log.Warn("startup scan incomplete", "library", r.LibraryName, "status", r.Status, "error", r.Error)
+				}
+			}
+		})
 	}
 	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("http server failed", "error", err)
@@ -179,6 +184,7 @@ func runScanCommand(args []string) int {
 		return 2
 	}
 	defer closeLog()
+	cfg.ApplyMemoryLimit()
 	db, err := openStore(cfg, log)
 	if err != nil {
 		log.Error("open store failed", "error", err)
@@ -191,11 +197,23 @@ func runScanCommand(args []string) int {
 		log.Error("scan failed", "error", err)
 		return 1
 	}
-	stats, _ := db.GlobalStats(context.Background())
+	stats, statsErr := db.GlobalStats(context.Background())
 	out := map[string]any{"results": results, "stats": stats}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	_ = enc.Encode(out)
+	if err := enc.Encode(out); err != nil {
+		log.Error("write scan results failed", "error", err)
+		return 1
+	}
+	if statsErr != nil {
+		log.Error("read scan statistics failed", "error", statsErr)
+		return 1
+	}
+	for _, r := range results {
+		if r.Status != scanner.StatusCompleted {
+			return 1
+		}
+	}
 	return 0
 }
 

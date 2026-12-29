@@ -124,7 +124,151 @@ func TestRescanConflictingIdentity(t *testing.T) {
 					t.Fatalf("missing review warning: %+v", r)
 				}
 				f.checkHistory(t, "group/first")
+				stats, err := f.db.GlobalStats(t.Context())
+				if err != nil || stats.Movies != 2 || stats.Files != 2 {
+					t.Fatalf("unverified move left a duplicate: %+v err=%v", stats, err)
+				}
 			}
 		})
 	}
+}
+
+func TestFailedNFORetryPreservesIdentity(t *testing.T) {
+	f := newHistoryFixture(t)
+	nfo := filepath.Join(f.dir, "movie.nfo")
+	writeFile(t, nfo, "<movie><num>")
+	for range 2 {
+		r := f.sc.ScanLibrary(t.Context(), f.lib)
+		if r.Status != StatusAborted || r.DirsSkipped != 1 || r.Updated != 0 {
+			t.Fatalf("corrupt NFO was accepted or not retried: %+v", r)
+		}
+		var ids string
+		if err := f.db.QueryRow(t.Context(), "SELECT provider_ids FROM movies WHERE id=?", f.movieID).Scan(&ids); err != nil || !strings.Contains(ids, "111") {
+			t.Fatal(ids, err)
+		}
+	}
+	writeFile(t, nfo, strings.Replace(firstNFO, ">111<", ">9999<", 1))
+	if r := f.sc.ScanLibrary(t.Context(), f.lib); r.Status != StatusAborted {
+		t.Fatalf("accepted changed provider: %+v", r)
+	}
+	writeFile(t, nfo, strings.Replace(firstNFO, "</movie>", "<title>Recovered</title></movie>", 1))
+	if r := f.sc.ScanLibrary(t.Context(), f.lib); r.Status != StatusCompleted || r.Updated != 1 {
+		t.Fatal(r)
+	}
+	f.checkHistory(t, "group/first")
+}
+
+func TestMoveWithDelayedNFO(t *testing.T) {
+	f := newHistoryFixture(t)
+	newDir := f.dir + "-new"
+	if err := os.Rename(f.dir, newDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(newDir, "movie.nfo")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.root, "unrelated", "CCC-333.strm"), "")
+	r := f.sc.ScanLibrary(t.Context(), f.lib)
+	if r.Status != StatusAborted || r.Added != 1 {
+		t.Fatal(r)
+	}
+	f.checkHistory(t, "group/first")
+	writeFile(t, filepath.Join(newDir, "movie.nfo"), firstNFO)
+	r = f.sc.ScanLibrary(t.Context(), f.lib)
+	if r.Status != StatusCompleted || r.Updated != 1 || r.Added != 0 {
+		t.Fatal(r)
+	}
+	f.checkHistory(t, "group/first-new")
+}
+
+func TestEmptyMountCannotBecomeMoveSource(t *testing.T) {
+	f := newHistoryFixture(t)
+	if err := os.Rename(f.dir, f.dir+"-copy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.sc.ScanLibrary(t.Context(), f.lib); r.Status != StatusAborted || r.Updated+r.Added+r.Removed != 0 {
+		t.Fatal(r)
+	}
+	f.checkHistory(t, "group/first")
+}
+
+func TestMissingHistoryDoesNotBlockUnrelatedRemoval(t *testing.T) {
+	f := newHistoryFixture(t)
+	writeFile(t, filepath.Join(f.root, "group", "kept", "CCC-333.strm"), "")
+	if r := f.sc.ScanLibrary(t.Context(), f.lib); r.Status != StatusCompleted {
+		t.Fatal(r)
+	}
+	for _, dir := range []string{f.dir, filepath.Join(f.root, "other")} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := f.sc.ScanLibrary(t.Context(), f.lib)
+	if r.Status != StatusAborted || r.Removed != 1 {
+		t.Fatal(r)
+	}
+	f.checkHistory(t, "group/first")
+	stats, err := f.db.GlobalStats(t.Context())
+	if err != nil || stats.Movies != 2 || stats.Files != 2 {
+		t.Fatal(stats, err)
+	}
+}
+
+func TestFileCannotBeReassignedAcrossLibraries(t *testing.T) {
+	f := newHistoryFixture(t)
+	// Simulate overlapping libraries already persisted by an older version.
+	err := f.db.ExecWrite(t.Context(), "INSERT INTO libraries(name,path,created_at,updated_at) VALUES('Nested',?,'','')", filepath.Dir(f.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	libs, err := f.db.ListLibraries(t.Context())
+	if err != nil || len(libs) != 2 {
+		t.Fatal(libs, err)
+	}
+	if r := f.sc.ScanLibrary(t.Context(), libs[1]); r.Status != StatusAborted || r.Added != 0 {
+		t.Fatal(r)
+	}
+	_, files := resourceAndFileIDs(t, f.db, f.movieID)
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	f.checkHistory(t, "group/first")
+}
+
+func TestMissingNFOThenConflictingID(t *testing.T) {
+	f := newHistoryFixture(t)
+	nfo := filepath.Join(f.dir, "movie.nfo")
+	if err := os.Remove(nfo); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.sc.ScanLibrary(t.Context(), f.lib); r.Status != StatusCompleted {
+		t.Fatal(r)
+	}
+	writeFile(t, nfo, strings.Replace(firstNFO, ">111<", ">222<", 1))
+	if r := f.sc.ScanLibrary(t.Context(), f.lib); r.Status != StatusAborted {
+		t.Fatal(r)
+	}
+	f.checkHistory(t, "group/first")
+}
+
+func TestUnnumberedMoviesUseFileNameForReview(t *testing.T) {
+	sc, db, lib, root := newTestScanner(t)
+	before := filepath.Join(root, "before")
+	writeFile(t, filepath.Join(before, "original.strm"), "")
+	if r := sc.ScanLibrary(t.Context(), lib); r.Status != StatusCompleted {
+		t.Fatal(r)
+	}
+	if err := os.Rename(before, filepath.Join(root, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "other", "different.strm"), "")
+	r := sc.ScanLibrary(t.Context(), lib)
+	if r.Status != StatusAborted || r.Added != 1 || r.Removed != 0 {
+		t.Fatal(r)
+	}
+	movieIDByDir(t, db, lib.ID, "before")
+	movieIDByDir(t, db, lib.ID, "other")
 }

@@ -6,6 +6,35 @@ import (
 	"testing"
 )
 
+func TestOverlappingLibraryRoots(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	parent := filepath.Join(t.TempDir(), "media")
+	child := filepath.Join(parent, "group")
+	sync := func(paths ...string) error {
+		var libs []Library
+		for _, p := range paths {
+			libs = append(libs, Library{Name: "Movies", Path: p})
+		}
+		return db.SyncLibraries(t.Context(), libs)
+	}
+	if sync(parent, child) == nil {
+		t.Fatal("accepted overlapping roots")
+	}
+	if err := sync(child, parent+"-other"); err != nil {
+		t.Fatal(err)
+	}
+	if sync(parent) == nil {
+		t.Fatal("accepted parent of a persisted root")
+	}
+	if libs, err := db.ListLibraries(t.Context()); err != nil || len(libs) != 2 {
+		t.Fatal(libs, err)
+	}
+}
+
 func TestSyncLibrariesAfterRootChange(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

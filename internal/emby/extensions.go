@@ -316,12 +316,7 @@ func (s *Server) handleAdminScan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
-	if s.sc.Running() {
-		writeError(w, http.StatusConflict, "ScanRunning", "a scan is already running")
-		return
-	}
-	go func() {
-		results, err := s.sc.ScanAll(context.Background())
+	started := s.sc.StartScanAll(context.Background(), func(results []scanner.ScanResult, err error) {
 		if err != nil {
 			s.log.Error("scan finished with error", "error", err)
 			return
@@ -334,7 +329,11 @@ func (s *Server) handleAdminScan(w http.ResponseWriter, r *http.Request) {
 		if len(results) > 0 {
 			s.notifyLibraryChanged()
 		}
-	}()
+	})
+	if !started {
+		writeError(w, http.StatusConflict, "ScanRunning", scanner.ErrScanRunning.Error())
+		return
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"started": true})
 }
 

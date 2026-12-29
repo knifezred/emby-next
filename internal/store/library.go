@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
+	"strings"
 )
 
 // Library is an indexed media root.
@@ -47,8 +49,36 @@ func (db *DB) SyncLibraries(ctx context.Context, libs []Library) error {
 				return err
 			}
 		}
-		return nil
+		// ScanAll includes previously registered roots. Validate the resulting
+		// set in this transaction so a conflict rolls back the entire sync.
+		rows, err := tx.QueryContext(ctx, "SELECT path FROM libraries ORDER BY id")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var roots []string
+		for rows.Next() {
+			var root string
+			if err := rows.Scan(&root); err != nil {
+				return err
+			}
+			if resolved, err := filepath.EvalSymlinks(root); err == nil {
+				root = resolved
+			}
+			for _, other := range roots {
+				if containsRoot(root, other) || containsRoot(other, root) {
+					return fmt.Errorf("overlapping library roots: %q and %q", other, root)
+				}
+			}
+			roots = append(roots, root)
+		}
+		return rows.Err()
 	})
+}
+
+func containsRoot(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ListLibraries returns all libraries ordered by id.

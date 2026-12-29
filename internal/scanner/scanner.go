@@ -11,12 +11,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,7 +53,6 @@ type Scanner struct {
 	cfg config.Config
 	log *slog.Logger
 
-	scanMu  sync.Mutex
 	running atomic.Bool
 }
 
@@ -70,8 +67,34 @@ func New(db *store.DB, cfg config.Config, log *slog.Logger) *Scanner {
 // Running reports whether a scan is in progress.
 func (s *Scanner) Running() bool { return s.running.Load() }
 
+var ErrScanRunning = errors.New("a scan is already running")
+
+// StartScanAll reserves the scanner before returning to an asynchronous
+// caller. The reservation spans library enumeration and the entire run.
+func (s *Scanner) StartScanAll(ctx context.Context, done func([]ScanResult, error)) bool {
+	if !s.running.CompareAndSwap(false, true) {
+		return false
+	}
+	go func() {
+		defer s.running.Store(false)
+		results, err := s.scanAll(ctx)
+		if done != nil {
+			done(results, err)
+		}
+	}()
+	return true
+}
+
 // ScanAll scans every registered library in configuration order.
 func (s *Scanner) ScanAll(ctx context.Context) ([]ScanResult, error) {
+	if !s.running.CompareAndSwap(false, true) {
+		return nil, ErrScanRunning
+	}
+	defer s.running.Store(false)
+	return s.scanAll(ctx)
+}
+
+func (s *Scanner) scanAll(ctx context.Context) ([]ScanResult, error) {
 	libs, err := s.db.ListLibraries(ctx)
 	if err != nil {
 		return nil, err
@@ -81,19 +104,23 @@ func (s *Scanner) ScanAll(ctx context.Context) ([]ScanResult, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		results = append(results, s.ScanLibrary(ctx, lib))
+		results = append(results, s.scanLibrary(ctx, lib))
 	}
-	return results, nil
+	return results, ctx.Err()
 }
 
 // ScanLibrary scans one library incrementally.
 func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult {
+	if !s.running.CompareAndSwap(false, true) {
+		return ScanResult{LibraryID: lib.ID, LibraryName: lib.Name, Status: StatusAborted, Error: ErrScanRunning.Error()}
+	}
+	defer s.running.Store(false)
+	return s.scanLibrary(ctx, lib)
+}
+
+func (s *Scanner) scanLibrary(ctx context.Context, lib store.Library) ScanResult {
 	start := time.Now()
 	res := ScanResult{LibraryID: lib.ID, LibraryName: lib.Name}
-	s.scanMu.Lock()
-	defer s.scanMu.Unlock()
-	s.running.Store(true)
-	defer s.running.Store(false)
 
 	runID, err := s.startRun(ctx, lib.ID, start)
 	if err != nil {
@@ -103,7 +130,6 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 	}
 	res.RunID = runID
 	finish := func(status, errText string) ScanResult {
-		res.Added, res.Updated = s.takeBatchCounts(lib.ID)
 		res.Status = status
 		res.Error = errText
 		res.DurationMs = time.Since(start).Milliseconds()
@@ -126,33 +152,31 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 		return finish(StatusError, err.Error())
 	}
 
-	discovered, walkErrs := discoverLibrary(lib.Path)
-	res.DirsSeen = len(discovered)
+	signatures, err := s.loadDirSignatures(ctx, lib.ID)
+	if err != nil {
+		return finish(StatusError, err.Error())
+	}
+	discovered, seen, walkErrs := discoverLibrary(ctx, lib.Path, signatures)
+	res.DirsSeen = len(seen)
+	res.DirsSkipped = res.DirsSeen - len(discovered)
+	if err := ctx.Err(); err != nil {
+		return finish(StatusError, err.Error())
+	}
 	if walkErrs != 0 {
 		// Even a single failed Stat may otherwise prune one version of a movie.
 		return finish(StatusAborted, fmt.Sprintf("incomplete directory walk (%d errors); index preserved", walkErrs))
 	}
-	if len(discovered) == 0 && existingDirs > 0 {
+	if res.DirsSeen == 0 && existingDirs > 0 {
 		msg := fmt.Sprintf("library appears empty (%d indexed directories); index preserved", existingDirs)
 		s.log.Warn("scan aborted: abnormal empty library", "library", lib.Name, "indexed", existingDirs)
 		return finish(StatusAborted, msg)
 	}
 	// Suspicious mass disappearance protection: if fewer than 10% of indexed
 	// directories remain (and the library was non-trivial), preserve the index.
-	if existingDirs >= 50 && len(discovered)*10 < existingDirs {
-		msg := fmt.Sprintf("library shrank abnormally (%d found vs %d indexed); index preserved", len(discovered), existingDirs)
-		s.log.Warn("scan aborted: suspicious empty library", "library", lib.Name, "found", len(discovered), "indexed", existingDirs)
+	if existingDirs >= 50 && res.DirsSeen*10 < existingDirs {
+		msg := fmt.Sprintf("library shrank abnormally (%d found vs %d indexed); index preserved", res.DirsSeen, existingDirs)
+		s.log.Warn("scan aborted: suspicious empty library", "library", lib.Name, "found", res.DirsSeen, "indexed", existingDirs)
 		return finish(StatusAborted, msg)
-	}
-
-	signatures, err := s.loadDirSignatures(ctx, lib.ID)
-	if err != nil {
-		return finish(StatusError, err.Error())
-	}
-
-	seen := make(map[string]struct{}, len(discovered))
-	for _, d := range discovered {
-		seen[d.DirKey] = struct{}{}
 	}
 	fail := func(err error) ScanResult {
 		if errors.Is(err, errReview) {
@@ -160,7 +184,8 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 		}
 		return finish(StatusError, err.Error())
 	}
-	prepared, err := s.planMoves(ctx, lib.ID, discovered, signatures, seen)
+	missing := missingBranches(lib.Path, signatures, seen)
+	prepared, err := s.planMoves(ctx, lib.ID, discovered, signatures, missing)
 	if err != nil {
 		return fail(err)
 	}
@@ -169,22 +194,39 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 		if len(batch) == 0 {
 			return nil
 		}
-		err := s.applyBatch(ctx, lib.ID, batch, signatures)
+		err := s.applyBatch(ctx, lib.ID, batch, &res)
+		clear(batch)
 		batch = batch[:0]
 		return err
 	}
 
-	for _, d := range discovered {
+	var review error
+	for i, d := range discovered {
 		if ctx.Err() != nil {
 			return finish(StatusError, ctx.Err().Error())
 		}
-		if sig, ok := signatures[d.DirKey]; ok && sig == d.Signature {
-			res.DirsSkipped++
-			continue
-		}
+		discovered[i] = discoveredDir{}
 		pm := prepared[d.DirKey]
+		delete(prepared, d.DirKey)
 		if pm == nil {
 			pm = s.buildPendingMovie(d)
+		}
+		if pm.review != nil {
+			if review == nil {
+				review = pm.review
+			}
+			continue
+		}
+		if pm.nfoErr != nil {
+			if _, indexed := signatures[d.DirKey]; indexed {
+				// Retry without replacing a good movie, its people or its signature.
+				if review == nil {
+					review = fmt.Errorf("%w: cannot read NFO for %q: %v", errReview, d.DirKey, pm.nfoErr)
+				}
+				continue
+			}
+			// A first scan can still index the STRM. Leave it eligible for retry.
+			pm.Signature = ""
 		}
 		res.Files += pm.FileCount
 		res.Resources += pm.ResourceCount
@@ -199,12 +241,20 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 	if err := flush(); err != nil {
 		return fail(err)
 	}
-
-	removed, err := s.removeUnseen(ctx, lib, seen)
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	removed, err := s.removeUnseen(ctx, lib, missing)
+	res.Removed = removed
+	if err != nil && !errors.Is(err, errReview) {
+		return fail(err)
+	}
+	if review != nil {
+		return fail(review)
+	}
 	if err != nil {
 		return fail(err)
 	}
-	res.Removed = removed
 
 	return finish(StatusCompleted, "")
 }
@@ -261,40 +311,10 @@ func (s *Scanner) loadDirSignatures(ctx context.Context, libID int64) (map[strin
 	return out, rows.Err()
 }
 
-// batchCountMu guards the per-library added/updated counters reported after a
-// scan. Only one scan runs at a time, so a simple struct suffices.
-type scanCounters struct {
-	added, updated int
-}
-
-var (
-	countersMu sync.Mutex
-	counters   = map[int64]*scanCounters{}
-)
-
-func (s *Scanner) addBatchCounts(libID int64, added, updated int) {
-	countersMu.Lock()
-	defer countersMu.Unlock()
-	c := counters[libID]
-	if c == nil {
-		c = &scanCounters{}
-		counters[libID] = c
+func (s *Scanner) removeUnseen(ctx context.Context, lib store.Library, missing map[string]bool) (int, error) {
+	if len(missing) == 0 {
+		return 0, nil
 	}
-	c.added += added
-	c.updated += updated
-}
-
-func (s *Scanner) takeBatchCounts(libID int64) (added, updated int) {
-	countersMu.Lock()
-	defer countersMu.Unlock()
-	if c := counters[libID]; c != nil {
-		added, updated = c.added, c.updated
-		delete(counters, libID)
-	}
-	return
-}
-
-func (s *Scanner) removeUnseen(ctx context.Context, lib store.Library, seen map[string]struct{}) (int, error) {
 	libID := lib.ID
 	rows, err := s.db.Query(ctx, "SELECT id, dir_key FROM movies WHERE library_id = ?", libID)
 	if err != nil {
@@ -305,14 +325,25 @@ func (s *Scanner) removeUnseen(ctx context.Context, lib store.Library, seen map[
 		key string
 	}
 	var stale []pair
+	var review error
 	for rows.Next() {
 		var p pair
 		if err := rows.Scan(&p.id, &p.key); err != nil {
 			rows.Close()
 			return 0, err
 		}
-		if _, ok := seen[p.key]; !ok {
-			stale = append(stale, p)
+		if eligible, absent := missing[p.key]; absent {
+			// A large scan may have taken minutes since the move preflight.
+			// Recheck the leaf before pruning a directory that has reappeared.
+			if eligible {
+				_, err := os.Stat(filepath.Join(lib.Path, filepath.FromSlash(p.key)))
+				eligible = os.IsNotExist(err)
+			}
+			if eligible {
+				stale = append(stale, p)
+			} else if review == nil {
+				review = fmt.Errorf("%w: missing or unavailable branch at %q; removal deferred", errReview, p.key)
+			}
 		}
 	}
 	rows.Close()
@@ -320,22 +351,9 @@ func (s *Scanner) removeUnseen(ctx context.Context, lib store.Library, seen map[
 		return 0, err
 	}
 	if len(stale) == 0 {
-		return 0, nil
+		return 0, review
 	}
-	// A successful ReadDir on an empty mount is indistinguishable from
-	// removing all its children. Only prune missing leaves of live branches.
-	active := map[string]bool{".": true}
-	for key := range seen {
-		for dir := path.Dir(key); !active[dir]; dir = path.Dir(dir) {
-			active[dir] = true
-		}
-	}
-	for _, p := range stale {
-		_, err := os.Stat(filepath.Join(lib.Path, filepath.FromSlash(p.key)))
-		if !os.IsNotExist(err) || !active[path.Dir(p.key)] {
-			return 0, fmt.Errorf("%w: empty or unavailable branch at %q; removal deferred", errReview, p.key)
-		}
-	}
+	removed := 0
 	err = s.db.Write(func(ctx context.Context, tx *sql.Tx) error {
 		for _, p := range stale {
 			// A missing directory may be a move without a usable external ID.
@@ -349,18 +367,22 @@ func (s *Scanner) removeUnseen(ctx context.Context, lib store.Library, seen map[
 			if n, err := result.RowsAffected(); err != nil {
 				return err
 			} else if n == 0 {
-				return fmt.Errorf("%w: retained missing movie %q with user history or collection membership", errReview, p.key)
+				if review == nil {
+					review = fmt.Errorf("%w: retained missing movie %q with user history or collection membership", errReview, p.key)
+				}
+				continue
 			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM dir_state WHERE library_id = ? AND dir_key = ?", libID, p.key); err != nil {
 				return err
 			}
+			removed++
 		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
-	return len(stale), nil
+	return removed, review
 }
 
 // ---- discovery ----
@@ -386,11 +408,14 @@ var skipDirNames = map[string]bool{
 	"node_modules": true, ".git": true,
 }
 
-func discoverLibrary(root string) ([]discoveredDir, int) {
+// Keep only the key of unchanged movies. The full file and artwork metadata
+// is needed only for changed directories, even when the whole library is walked.
+func discoverLibrary(ctx context.Context, root string, signatures map[string]string) ([]discoveredDir, map[string]struct{}, int) {
 	var out []discoveredDir
+	seen := make(map[string]struct{}, len(signatures))
 	walkErrs := 0
 	stack := []string{root}
-	for len(stack) > 0 {
+	for len(stack) > 0 && ctx.Err() == nil {
 		dir := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		entries, err := os.ReadDir(dir)
@@ -461,7 +486,18 @@ func discoverLibrary(root string) ([]discoveredDir, int) {
 			}
 		}
 
+		// Always descend into children, including those of unchanged movies.
+		for i := len(subdirs) - 1; i >= 0; i-- {
+			if !strings.EqualFold(filepath.Base(subdirs[i]), "extrafanart") {
+				stack = append(stack, subdirs[i])
+			}
+		}
 		if len(files) > 0 {
+			seen[dirKey] = struct{}{}
+			signature := hex.EncodeToString(h.Sum(nil))
+			if signatures[dirKey] == signature {
+				continue
+			}
 			// A parent and its children may each contain distinct movies.
 			sort.Slice(files, func(i, j int) bool { return naturalLess(files[i].Name, files[j].Name) })
 			_, nfoOK := meta["movie.nfo"]
@@ -473,22 +509,16 @@ func discoverLibrary(root string) ([]discoveredDir, int) {
 			out = append(out, discoveredDir{
 				DirPath:   dir,
 				DirKey:    dirKey,
-				Signature: hex.EncodeToString(h.Sum(nil)),
+				Signature: signature,
 				DirMTime:  mtime,
 				Files:     files,
 				Meta:      meta,
 				NFOExists: nfoOK,
 			})
 		}
-		for i := len(subdirs) - 1; i >= 0; i-- {
-			if strings.EqualFold(filepath.Base(subdirs[i]), "extrafanart") {
-				continue
-			}
-			stack = append(stack, subdirs[i])
-		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].DirKey < out[j].DirKey })
-	return out, walkErrs
+	return out, seen, walkErrs
 }
 
 func joinRel(dirKey, name string) string {
@@ -545,6 +575,8 @@ func imageVersionTag(m fileMeta, ok bool) string {
 
 type pendingMovie struct {
 	previousDir   *string
+	nfoErr        error
+	review        error
 	DirKey        string
 	DirPath       string
 	Signature     string
@@ -597,7 +629,8 @@ func (s *Scanner) buildPendingMovie(d discoveredDir) *pendingMovie {
 		}
 		parsed, err := ParseNFOFile(nfoPath)
 		if err != nil {
-			s.log.Warn("nfo parse failed; indexing without metadata", "path", nfoPath, "error", err)
+			s.log.Warn("NFO read failed; will retry", "path", nfoPath, "error", err)
+			pm.nfoErr = err
 		} else {
 			nfo = parsed
 		}
@@ -709,7 +742,7 @@ func (a *batchApplier) queryRow(ctx context.Context, key, query string, args ...
 	return st.QueryRowContext(ctx, args...)
 }
 
-func (s *Scanner) applyBatch(ctx context.Context, libID int64, batch []*pendingMovie, signatures map[string]string) error {
+func (s *Scanner) applyBatch(ctx context.Context, libID int64, batch []*pendingMovie, res *ScanResult) error {
 	if len(batch) == 0 {
 		return nil
 	}
@@ -733,14 +766,14 @@ func (s *Scanner) applyBatch(ctx context.Context, libID int64, batch []*pendingM
 				libID, pm.DirKey, pm.DirMTime, pm.FileCount, pm.Signature, now); err != nil {
 				return err
 			}
-			signatures[pm.DirKey] = pm.Signature
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	s.addBatchCounts(libID, added, updated)
+	res.Added += added
+	res.Updated += updated
 	return nil
 }
 
@@ -906,11 +939,20 @@ func applyMovie(ctx context.Context, a *batchApplier, libID int64, pm *pendingMo
 				if f.Segment > 0 {
 					seg = f.Segment
 				}
-				if _, err := a.exec(ctx, "upsert_file", `INSERT INTO media_files(resource_id, path, file_name, segment_no, size_bytes, mtime_ns, sort_order)
+				// Even if overlapping roots reach the scanner (for example via a
+				// changed mount), never transfer a file between different movies.
+				result, err := a.exec(ctx, "upsert_file", `INSERT INTO media_files(resource_id, path, file_name, segment_no, size_bytes, mtime_ns, sort_order)
 					VALUES(?,?,?,?,?,?,?)
-					ON CONFLICT(path) DO UPDATE SET resource_id=excluded.resource_id, file_name=excluded.file_name, segment_no=excluded.segment_no, size_bytes=excluded.size_bytes, mtime_ns=excluded.mtime_ns, sort_order=excluded.sort_order`,
-					rid, f.Path, f.FileName, seg, f.Size, f.MTimeNS, fi); err != nil {
+					ON CONFLICT(path) DO UPDATE SET resource_id=excluded.resource_id, file_name=excluded.file_name, segment_no=excluded.segment_no, size_bytes=excluded.size_bytes, mtime_ns=excluded.mtime_ns, sort_order=excluded.sort_order
+					WHERE EXISTS(SELECT 1 FROM resources WHERE id=media_files.resource_id AND movie_id=?)`,
+					rid, f.Path, f.FileName, seg, f.Size, f.MTimeNS, fi, movieID)
+				if err != nil {
 					return isNew, err
+				}
+				if n, err := result.RowsAffected(); err != nil {
+					return isNew, err
+				} else if n == 0 {
+					return isNew, fmt.Errorf("%w: file %q already belongs to another movie", errReview, f.Path)
 				}
 				keepPaths[f.Path] = true
 			}

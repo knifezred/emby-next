@@ -13,6 +13,7 @@
 
   let renderSeq = 0;
   let gridObserver = null;
+  let gridRequest = null;
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const viewEl = () => document.getElementById('view');
@@ -127,6 +128,9 @@
             el.innerHTML = movieBadges(change);
           });
         }
+        document.getElementById('grid')?.dispatchEvent(new CustomEvent('user-data', {
+          detail: event.Data.UserDataList || [],
+        }));
       };
       ws.onclose = () => {
         clearInterval(state.wsTimer);
@@ -257,10 +261,10 @@
       <p class="page-sub">EmbyNext · 独立索引浏览服务</p>
       <div class="view-cards">
         ${items.map((v) => `
-          <a class="view-card" href="#/library/${encodeURIComponent(v.Id)}?name=${encodeURIComponent(v.Name)}">
+          <a class="view-card" href="${v.CollectionType === 'boxsets' ? '#/collections' : `#/library/${encodeURIComponent(v.Id)}?name=${encodeURIComponent(v.Name)}`}">
             <span class="vc-icon">${v.CollectionType === 'boxsets' ? '📚' : '🎞️'}</span>
             <span class="vc-name">${esc(v.Name)}</span>
-            <span class="vc-meta">${v.RecursiveItemCount != null ? fmtNum(v.RecursiveItemCount) + ' 部影片' : ''}</span>
+            <span class="vc-meta">${v.CollectionType === 'boxsets' ? fmtNum(v.ChildCount) + ' 个合集' : fmtNum(v.RecursiveItemCount) + ' 部影片'}</span>
           </a>`).join('')}
       </div>`;
     if (latest && latest.length) {
@@ -316,6 +320,8 @@
 
     async function loadMore() {
       if (ls.loading || ls.done || seq !== renderSeq) return;
+      const request = new AbortController();
+      gridRequest = request;
       ls.loading = true; updateStatus();
       try {
         const q = new URLSearchParams();
@@ -328,8 +334,8 @@
         q.set('SortOrder', ls.order);
         if (ls.search) q.set('SearchTerm', ls.search);
         if (ls.filters) q.set('Filters', ls.filters);
-        const res = await api(`/Users/${uid()}/Items?${q.toString()}`);
-        if (seq !== renderSeq) return;
+        const res = await api(`/Users/${uid()}/Items?${q.toString()}`, { signal: request.signal });
+        if (seq !== renderSeq || request.signal.aborted) return;
         ls.total = res.TotalRecordCount;
         const items = res.Items || [];
         if (items.length === 0) ls.done = true;
@@ -345,11 +351,35 @@
           if (rect.top < window.innerHeight + 600) setTimeout(loadMore, 30);
         }
       } catch (err) {
+        if (seq !== renderSeq || request.signal.aborted) return;
         if (!err.handled) toast(err.message || '加载失败', true);
         statusEl.textContent = '加载失败';
       } finally {
-        ls.loading = false;
+        if (gridRequest === request) {
+          gridRequest = null;
+          ls.loading = false;
+        }
       }
+    }
+
+    function reload() {
+      gridRequest?.abort();
+      ls.start = 0; ls.total = null; ls.loaded = 0; ls.done = false; ls.loading = false;
+      gridEl.innerHTML = ''; emptyEl.style.display = 'none';
+      loadMore();
+    }
+
+    if (ls.filters) {
+      const field = ls.filters === 'IsFavorite' ? 'IsFavorite' : 'Played';
+      gridEl.addEventListener('user-data', ({ detail }) => {
+        // Membership changes also shift the offset for the next page.
+        if (detail.some((change) => {
+          const id = String(change.ItemId);
+          if (!/^\d+$/.test(id) || typeof change[field] !== 'boolean') return false;
+          const listed = !!gridEl.querySelector(`[data-movie-id="${id}"]`);
+          return ls.loading || !ls.done || listed !== change[field];
+        })) reload();
+      });
     }
 
     if (cfg.showControls) {
@@ -359,9 +389,7 @@
         ls.search = document.getElementById('grid-q').value.trim();
         ls.sortBy = document.getElementById('grid-sort').value;
         ls.order = document.getElementById('grid-order').value;
-        ls.start = 0; ls.total = null; ls.loaded = 0; ls.done = false;
-        gridEl.innerHTML = ''; emptyEl.style.display = 'none';
-        loadMore();
+        reload();
       };
       document.getElementById('grid-apply').addEventListener('click', apply);
       document.getElementById('grid-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
@@ -777,6 +805,8 @@
 
   async function route() {
     const seq = ++renderSeq;
+    gridRequest?.abort();
+    gridRequest = null;
     if (gridObserver) { gridObserver.disconnect(); gridObserver = null; }
     const { path, params } = parseHash();
     if (!state.token) { renderLogin(''); return; }

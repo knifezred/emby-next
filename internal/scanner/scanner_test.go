@@ -2,13 +2,49 @@ package scanner
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/knifezred/emby-next/internal/config"
 	"github.com/knifezred/emby-next/internal/store"
 )
+
+func TestScanReservation(t *testing.T) {
+	sc, db, lib, _ := newTestScanner(t)
+	ctx := t.Context()
+	done := make(chan error, 1)
+	// Hold the writer so the first run cannot finish during the assertions.
+	err := db.Write(func(_ context.Context, _ *sql.Tx) error {
+		if !sc.StartScanAll(ctx, func(_ []ScanResult, err error) { done <- err }) {
+			return errors.New("first scan rejected")
+		}
+		if !sc.Running() || sc.StartScanAll(ctx, nil) {
+			return errors.New("duplicate async scan admitted")
+		}
+		if _, err := sc.ScanAll(ctx); !errors.Is(err, ErrScanRunning) {
+			return errors.New("duplicate full scan admitted")
+		}
+		if r := sc.ScanLibrary(ctx, lib); r.Status != StatusAborted {
+			return errors.New("duplicate library scan admitted")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("scan did not finish")
+	}
+}
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
