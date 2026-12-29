@@ -156,7 +156,7 @@ func (s *Server) loadPeople(ctx context.Context, movieID int64) ([]BaseItemPerso
 		if err := rows.Scan(&pid, &name, &kind, &role, &order, &extJSON); err != nil {
 			return nil, err
 		}
-		p := BaseItemPerson{Name: name, Id: "p" + strconv.FormatInt(pid, 10), Type: kind, Role: role}
+		p := BaseItemPerson{Name: name, Id: personItemID(pid), Type: kind, Role: role}
 		if extJSON != "" && extJSON != "{}" {
 			m := map[string]string{}
 			if json.Unmarshal([]byte(extJSON), &m) == nil && len(m) > 0 {
@@ -208,6 +208,28 @@ func (s *Server) loadUserDataMap(ctx context.Context, userID int64, ids []int64)
 		}
 	}
 	return out, nil
+}
+
+func personItemID(id int64) string { return "p" + strconv.FormatInt(id, 10) }
+
+// The detail DTO uses a prefix to keep people distinct from movie IDs.
+// Also accept legacy clients that send the bare numeric identifier.
+func parsePersonIDs(raw string) []int64 {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var ids []int64
+	for _, s := range splitCSV(raw) {
+		s = strings.TrimPrefix(s, "p")
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
+			ids = append(ids, n)
+		}
+	}
+	// An explicitly invalid filter must not become an unfiltered library query.
+	if len(ids) == 0 {
+		return []int64{0}
+	}
+	return ids
 }
 
 // ---- item query parameters ----
@@ -320,13 +342,7 @@ func parseItemQuery(r *http.Request, defaultLimit, maxLimit int, admin bool) ite
 		}
 	}
 	iq.Person = strings.TrimSpace(q.Get("Person"))
-	if v := q.Get("PersonIds"); v != "" {
-		for _, s := range splitCSV(v) {
-			if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
-				iq.PersonIDs = append(iq.PersonIDs, n)
-			}
-		}
-	}
+	iq.PersonIDs = parsePersonIDs(q.Get("PersonIds"))
 	if v := q.Get("Ids"); v != "" {
 		for _, s := range splitCSV(v) {
 			if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
