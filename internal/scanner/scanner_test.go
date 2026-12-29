@@ -60,7 +60,9 @@ func TestScanLifecycleAndStableIDs(t *testing.T) {
 	abf := filepath.Join(libPath, "ABF", "ABF-403")
 	writeFile(t, filepath.Join(abf, "ABF-403.strm"), "")
 
-	anom := filepath.Join(libPath, "IPX", "IPX-100")
+	// Keep the removal case below on a live branch. Empty branches are
+	// protected separately by TestRescanEmptyBranch.
+	anom := filepath.Join(libPath, "IPX-100")
 	writeFile(t, filepath.Join(anom, "IPX-100-ltx-CD1.strm"), "")
 	writeFile(t, filepath.Join(anom, "IPX-100-ltx-CD3.strm"), "")
 	writeFile(t, filepath.Join(anom, "IPX-100-ltx-2.strm"), "")

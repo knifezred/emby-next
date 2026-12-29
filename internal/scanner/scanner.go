@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -127,6 +128,10 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 
 	discovered, walkErrs := discoverLibrary(lib.Path)
 	res.DirsSeen = len(discovered)
+	if walkErrs != 0 {
+		// Even a single failed Stat may otherwise prune one version of a movie.
+		return finish(StatusAborted, fmt.Sprintf("incomplete directory walk (%d errors); index preserved", walkErrs))
+	}
 	if len(discovered) == 0 && existingDirs > 0 {
 		msg := fmt.Sprintf("library appears empty (%d indexed directories); index preserved", existingDirs)
 		s.log.Warn("scan aborted: abnormal empty library", "library", lib.Name, "indexed", existingDirs)
@@ -195,17 +200,11 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 		return fail(err)
 	}
 
-	// Only remove disappeared movies when the walk was complete (no unreadable
-	// subdirectories) so a partial mount failure never wipes the index.
-	if walkErrs == 0 {
-		removed, err := s.removeUnseen(ctx, lib.ID, seen)
-		if err != nil {
-			return fail(err)
-		}
-		res.Removed = removed
-	} else {
-		s.log.Warn("scan had unreadable directories; skipping removal pass", "library", lib.Name, "errors", walkErrs)
+	removed, err := s.removeUnseen(ctx, lib, seen)
+	if err != nil {
+		return fail(err)
 	}
+	res.Removed = removed
 
 	return finish(StatusCompleted, "")
 }
@@ -295,7 +294,8 @@ func (s *Scanner) takeBatchCounts(libID int64) (added, updated int) {
 	return
 }
 
-func (s *Scanner) removeUnseen(ctx context.Context, libID int64, seen map[string]struct{}) (int, error) {
+func (s *Scanner) removeUnseen(ctx context.Context, lib store.Library, seen map[string]struct{}) (int, error) {
+	libID := lib.ID
 	rows, err := s.db.Query(ctx, "SELECT id, dir_key FROM movies WHERE library_id = ?", libID)
 	if err != nil {
 		return 0, err
@@ -321,6 +321,20 @@ func (s *Scanner) removeUnseen(ctx context.Context, libID int64, seen map[string
 	}
 	if len(stale) == 0 {
 		return 0, nil
+	}
+	// A successful ReadDir on an empty mount is indistinguishable from
+	// removing all its children. Only prune missing leaves of live branches.
+	active := map[string]bool{".": true}
+	for key := range seen {
+		for dir := path.Dir(key); !active[dir]; dir = path.Dir(dir) {
+			active[dir] = true
+		}
+	}
+	for _, p := range stale {
+		_, err := os.Stat(filepath.Join(lib.Path, filepath.FromSlash(p.key)))
+		if !os.IsNotExist(err) || !active[path.Dir(p.key)] {
+			return 0, fmt.Errorf("%w: empty or unavailable branch at %q; removal deferred", errReview, p.key)
+		}
 	}
 	err = s.db.Write(func(ctx context.Context, tx *sql.Tx) error {
 		for _, p := range stale {
@@ -448,8 +462,7 @@ func discoverLibrary(root string) ([]discoveredDir, int) {
 		}
 
 		if len(files) > 0 {
-			// A movie directory: do not descend into its subdirectories
-			// (typically extrafanart / extras).
+			// A parent and its children may each contain distinct movies.
 			sort.Slice(files, func(i, j int) bool { return naturalLess(files[i].Name, files[j].Name) })
 			_, nfoOK := meta["movie.nfo"]
 			dm, _ := os.Stat(dir)
@@ -466,10 +479,11 @@ func discoverLibrary(root string) ([]discoveredDir, int) {
 				Meta:      meta,
 				NFOExists: nfoOK,
 			})
-			continue
 		}
-		// No STRM here: descend into subdirectories.
 		for i := len(subdirs) - 1; i >= 0; i-- {
+			if strings.EqualFold(filepath.Base(subdirs[i]), "extrafanart") {
+				continue
+			}
 			stack = append(stack, subdirs[i])
 		}
 	}
