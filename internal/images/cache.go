@@ -37,9 +37,9 @@ type Cache struct {
 	maxBytes int64
 	maxDim   int
 
-	mu      sync.Mutex
-	size    int64
-	scanned bool
+	mu   sync.Mutex
+	size int64
+
 	sem     chan struct{} // decode concurrency 1
 	sweepMu sync.Mutex
 }
@@ -55,7 +55,28 @@ func New(dir string, maxBytes int64, maxDim int) (*Cache, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	return &Cache{dir: dir, maxBytes: maxBytes, maxDim: maxDim, sem: make(chan struct{}, 1)}, nil
+	c := &Cache{dir: dir, maxBytes: maxBytes, maxDim: maxDim, sem: make(chan struct{}, 1)}
+	// Account for existing renditions before exposing the cache to either
+	// Get or Stats. The first request after restart may be a cache miss.
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if strings.HasPrefix(d.Name(), "tmp-") && strings.HasSuffix(d.Name(), ".jpg") {
+			return os.Remove(path)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		c.size += info.Size()
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("inventory image cache: %w", err)
+	}
+	c.evictIfNeeded()
+	return c, nil
 }
 
 // Dir returns the cache directory.
@@ -203,32 +224,6 @@ func cacheKey(sourcePath string, size, mtime int64, verTag, contentType string, 
 func (c *Cache) accountAdd(n int64) {
 	c.mu.Lock()
 	c.size += n
-	if !c.scanned {
-		c.scanned = true
-	}
-	c.mu.Unlock()
-}
-
-func (c *Cache) ensureScanned() {
-	c.mu.Lock()
-	if c.scanned {
-		c.mu.Unlock()
-		return
-	}
-	c.scanned = true
-	c.mu.Unlock()
-	var total int64
-	_ = filepath.WalkDir(c.dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		if info, err := d.Info(); err == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	c.mu.Lock()
-	c.size = total
 	c.mu.Unlock()
 }
 
@@ -242,7 +237,6 @@ type cacheFile struct {
 func (c *Cache) evictIfNeeded() {
 	c.sweepMu.Lock()
 	defer c.sweepMu.Unlock()
-	c.ensureScanned()
 	c.mu.Lock()
 	over := c.size > c.maxBytes
 	c.mu.Unlock()
@@ -281,7 +275,6 @@ func (c *Cache) evictIfNeeded() {
 
 // Stats returns current cache usage for admin diagnostics.
 func (c *Cache) Stats() (files int, bytes int64, limit int64) {
-	c.ensureScanned()
 	_ = filepath.WalkDir(c.dir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			files++
@@ -296,6 +289,8 @@ func (c *Cache) Stats() (files int, bytes int64, limit int64) {
 
 // Clear removes all cached renditions.
 func (c *Cache) Clear() error {
+	c.sem <- struct{}{}
+	defer func() { <-c.sem }()
 	c.sweepMu.Lock()
 	defer c.sweepMu.Unlock()
 	entries, err := os.ReadDir(c.dir)
