@@ -203,6 +203,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
+	s.hub.disconnect(auth.User.ID, auth.Token)
 	writeEmpty(w, http.StatusNoContent)
 }
 

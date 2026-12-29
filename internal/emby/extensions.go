@@ -489,6 +489,7 @@ func (s *Server) handleAdminUserAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "InvalidRequest", err.Error())
 			return
 		}
+		s.hub.disconnect(uid, "")
 		writeEmpty(w, http.StatusNoContent)
 		return
 	}
@@ -508,6 +509,7 @@ func (s *Server) handleAdminUserAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}
+	s.hub.disconnect(uid, "")
 	writeEmpty(w, http.StatusNoContent)
 }
 

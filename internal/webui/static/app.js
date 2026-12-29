@@ -113,6 +113,21 @@
         clearInterval(state.wsTimer);
         state.wsTimer = setInterval(() => { try { ws.send('KeepAlive'); } catch (e) {} }, 30000);
       };
+      ws.onmessage = ({ data }) => {
+        if (state.ws !== ws || typeof data !== 'string' || !data.startsWith('{')) return;
+        let event;
+        try { event = JSON.parse(data); } catch { return; }
+        if (event.MessageType !== 'UserDataChanged' || String(event.Data?.UserId) !== uid()) return;
+        for (const change of event.Data.UserDataList || []) {
+          const id = String(change.ItemId);
+          if (!/^\d+$/.test(id)) continue;
+          const detail = document.getElementById('btn-fav');
+          if (detail) detail.dispatchEvent(new CustomEvent('user-data', { detail: change }));
+          document.querySelectorAll(`[data-movie-id="${id}"] .badges`).forEach((el) => {
+            el.innerHTML = movieBadges(change);
+          });
+        }
+      };
       ws.onclose = () => {
         clearInterval(state.wsTimer);
         if (state.ws === ws) state.ws = null;
@@ -201,21 +216,25 @@
   }
 
   /* ---------------- shared movie card ---------------- */
-  function movieCard(item, extraHtml) {
-    const ud = item.UserData || {};
+  function movieBadges(ud) {
     const badges = [];
     if (ud.IsFavorite) badges.push('<span class="badge">收藏</span>');
     if (ud.Played) badges.push('<span class="badge ok">已看</span>');
+    return badges.join('');
+  }
+
+  function movieCard(item, extraHtml) {
+    const ud = item.UserData || {};
     const sub = [];
     if (item.ProductionYear) sub.push(`<span>${item.ProductionYear}</span>`);
     if (item.RunTimeTicks) sub.push(`<span>${esc(fmtRuntime(item.RunTimeTicks))}</span>`);
     return `
-      <div class="card">
+      <div class="card" data-movie-id="${esc(item.Id)}">
         <a href="#/item/${encodeURIComponent(item.Id)}" style="display:block;color:inherit">
           <div class="poster">
             <div class="placeholder"><span class="ph-icon">🎬</span><span>无海报</span></div>
             <img loading="lazy" src="${imageURL(item.Id, 'Primary', 320)}" alt="" onerror="this.style.display='none'">
-            <div class="badges">${badges.join('')}</div>
+            <div class="badges">${movieBadges(ud)}</div>
           </div>
           <div class="card-meta">
             <div class="card-title">${esc(item.Name)}</div>
@@ -457,13 +476,22 @@
 
     const btnFav = document.getElementById('btn-fav');
     const btnPlayed = document.getElementById('btn-played');
+    function updateState(data) {
+      ud.IsFavorite = data.IsFavorite;
+      ud.Played = data.Played;
+      btnFav.classList.toggle('active', ud.IsFavorite);
+      btnFav.textContent = ud.IsFavorite ? '★ 已收藏' : '☆ 收藏';
+      btnPlayed.classList.toggle('active', ud.Played);
+      btnPlayed.textContent = ud.Played ? '✓ 已看' : '标记已看';
+    }
+    btnFav.addEventListener('user-data', ({ detail }) => {
+      if (String(detail.ItemId) === String(item.Id)) updateState(detail);
+    });
     btnFav.addEventListener('click', async () => {
       try {
         const method = ud.IsFavorite ? 'DELETE' : 'POST';
         const data = await api(`/Users/${uid()}/FavoriteItems/${item.Id}`, { method });
-        ud.IsFavorite = data.IsFavorite; ud.Played = data.Played;
-        btnFav.classList.toggle('active', ud.IsFavorite);
-        btnFav.textContent = ud.IsFavorite ? '★ 已收藏' : '☆ 收藏';
+        updateState(data);
         toast(ud.IsFavorite ? '已收藏' : '已取消收藏');
       } catch (e) { if (!e.handled) toast(e.message, true); }
     });
@@ -471,9 +499,7 @@
       try {
         const method = ud.Played ? 'DELETE' : 'POST';
         const data = await api(`/Users/${uid()}/PlayedItems/${item.Id}`, { method });
-        ud.Played = data.Played; ud.IsFavorite = data.IsFavorite;
-        btnPlayed.classList.toggle('active', ud.Played);
-        btnPlayed.textContent = ud.Played ? '✓ 已看' : '标记已看';
+        updateState(data);
         toast(ud.Played ? '已标记为已看' : '已取消已看');
       } catch (e) { if (!e.handled) toast(e.message, true); }
     });

@@ -1,6 +1,7 @@
 package emby
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -19,8 +20,10 @@ type wsHub struct {
 }
 
 type wsClient struct {
-	conn *websocket.Conn
-	send chan []byte
+	conn   *websocket.Conn
+	send   chan []byte
+	userID int64
+	token  string
 }
 
 func newWSHub(log *slog.Logger) *wsHub {
@@ -42,7 +45,8 @@ func (h *wsHub) remove(c *wsClient) {
 	h.mu.Unlock()
 }
 
-func (h *wsHub) broadcast(msg any) {
+// A zero recipient is reserved for library-wide changes.
+func (h *wsHub) broadcast(recipient int64, msg any) {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return
@@ -50,11 +54,30 @@ func (h *wsHub) broadcast(msg any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for c := range h.clients {
+		if recipient != 0 && c.userID != recipient {
+			continue
+		}
 		select {
 		case c.send <- data:
 		default:
 			// Slow client: drop the message instead of blocking the server.
 		}
+	}
+}
+
+// Closing the socket unblocks the read loop, the sole owner of removal
+// and channel close. Do not close send concurrently with KeepAlive.
+func (h *wsHub) disconnect(userID int64, token string) {
+	h.mu.Lock()
+	var sockets []*websocket.Conn
+	for c := range h.clients {
+		if c.userID == userID && (token == "" || c.token == token) {
+			sockets = append(sockets, c.conn)
+		}
+	}
+	h.mu.Unlock()
+	for _, conn := range sockets {
+		_ = conn.Close()
 	}
 }
 
@@ -65,7 +88,7 @@ func (h *wsHub) count() int {
 }
 
 func (s *Server) notifyUserDataChanged(uid, movieID int64, ud store.UserData) {
-	s.hub.broadcast(map[string]any{
+	s.hub.broadcast(uid, map[string]any{
 		"MessageType": "UserDataChanged",
 		"Data": map[string]any{
 			"UserId": strconv.FormatInt(uid, 10),
@@ -81,7 +104,7 @@ func (s *Server) notifyUserDataChanged(uid, movieID int64, ud store.UserData) {
 }
 
 func (s *Server) notifyLibraryChanged() {
-	s.hub.broadcast(map[string]any{
+	s.hub.broadcast(0, map[string]any{
 		"MessageType": "LibraryChanged",
 		"Data": map[string]any{
 			"ItemsAdded":         []string{},
@@ -107,7 +130,8 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		writeUnauthorized(w, "token required for websocket")
 		return
 	}
-	if _, _, err := s.db.ValidateToken(r.Context(), token); err != nil {
+	sess, _, err := s.db.ValidateToken(r.Context(), token)
+	if err != nil {
 		writeUnauthorized(w, "invalid token")
 		return
 	}
@@ -116,7 +140,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		s.log.Warn("websocket upgrade failed", "error", err)
 		return
 	}
-	client := &wsClient{conn: conn, send: make(chan []byte, 32)}
+	client := &wsClient{conn: conn, send: make(chan []byte, 32), userID: sess.UserID, token: token}
 	s.hub.add(client)
 	go s.wsWriteLoop(client)
 	s.wsReadLoop(client)
@@ -152,27 +176,28 @@ func (s *Server) wsReadLoop(c *wsClient) {
 func (s *Server) wsWriteLoop(c *wsClient) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	defer c.conn.Close()
 	for {
+		var msg []byte
+		kind := websocket.TextMessage
 		select {
-		case msg, ok := <-c.send:
+		case data, ok := <-c.send:
 			if !ok {
 				return
 			}
-			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if msg[0] == '{' {
-				if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
-					return
-				}
-			} else {
-				if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
-					return
-				}
-			}
+			msg = data
 		case <-ticker.C:
-			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-				return
-			}
+			kind = websocket.PingMessage
+		}
+		// CLI password changes and expiry can invalidate a connection without
+		// going through the HTTP handlers. Check before delivering queued data.
+		sess, _, err := s.db.ValidateToken(context.Background(), c.token)
+		if err != nil || sess.UserID != c.userID {
+			return
+		}
+		_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if err := c.conn.WriteMessage(kind, msg); err != nil {
+			return
 		}
 	}
 }
