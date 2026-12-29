@@ -1,0 +1,1002 @@
+openapi: 3.0.3
+info:
+  title: EmbyNext API
+  version: 0.1.0
+  description: |
+    EmbyNext 的 Emby 兼容 HTTP 子集与 Web/管理扩展，用于 Hills、VidHub 与自建 Web。
+
+    - 每个路径同时支持带 `/emby` 前缀与不带前缀（例如 `/emby/System/Info/Public` 与 `/System/Info/Public`）。
+    - 认证令牌可通过 `X-Emby-Token`、`X-MediaBrowser-Token`、`X-Api-Key`、`Authorization` / `X-Emby-Authorization` 头或查询参数 `api_key` 提交。
+    - 客户端元数据通过 `X-Emby-Authorization: MediaBrowser Client="...", Device="...", DeviceId="...", Version="..."` 或 `X-Emby-Client` 等头识别。
+    - 播放相关接口（PlaybackInfo、取流、播放上报）在当前“仅索引与浏览”阶段返回 `501 NotImplemented`，并在 `compat_misses` 中记录客户端版本、路径模板与状态码；不属于本草案的稳定接口。
+    - 空列表返回 `Items: []` 与 `TotalRecordCount: 0`；`Latest` 直接返回数组；`Logout` 返回 `204` 空正文。
+servers:
+  - url: http://localhost:8097
+  - url: http://localhost:8097/emby
+security:
+  - EmbyToken: []
+tags:
+  - name: System
+  - name: Users
+  - name: Items
+  - name: Images
+  - name: State
+  - name: Collections
+  - name: Extensions
+  - name: Admin
+
+paths:
+  /System/Info/Public:
+    get:
+      tags: [System]
+      summary: 公开系统信息（探测/新增服务器）
+      security: []
+      responses:
+        '200':
+          description: 服务器公开信息
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Id: { type: string, description: 独立且重启不变的服务器 ID }
+                  ServerName: { type: string }
+                  Version: { type: string }
+                  VersionNumber: { type: string }
+                  LocalAddress: { type: string }
+                  StartupWizardCompleted: { type: boolean }
+  /System/Info:
+    get:
+      tags: [System]
+      summary: 完整系统信息（需登录）
+      responses:
+        '200':
+          description: 系统信息
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Id: { type: string }
+                  ServerName: { type: string }
+                  Version: { type: string }
+                  OperatingSystem: { type: string }
+                  Architecture: { type: string }
+                  LibraryScanRunning: { type: boolean }
+                  StartupTime: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /System/Ping:
+    get:
+      tags: [System]
+      summary: 服务探活
+      security: []
+      responses:
+        '200':
+          description: 固定文本 `Emby Server`
+          content:
+            text/plain:
+              schema: { type: string, example: Emby Server }
+  /Users/Public:
+    get:
+      tags: [Users]
+      summary: 公开用户列表
+      security: []
+      responses:
+        '200':
+          description: 用户数组（不包含任何密码材料）
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UserDto' }
+  /Users/AuthenticateByName:
+    post:
+      tags: [Users]
+      summary: 账号密码登录（JSON 或表单）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Username, Pw]
+              properties:
+                Username: { type: string }
+                Pw: { type: string }
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                Username: { type: string }
+                Pw: { type: string }
+      responses:
+        '200':
+          description: 登录成功，返回持久化令牌
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthenticationResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: 用户名或密码错误
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /Sessions/Logout:
+    post:
+      tags: [Users]
+      summary: 注销当前令牌
+      responses:
+        '204': { description: 已注销，空正文 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /Users/Me:
+    get:
+      tags: [Users]
+      summary: 当前登录用户
+      responses:
+        '200':
+          description: 用户信息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /Users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [Users]
+      summary: 获取用户（仅本人或管理员）
+      responses:
+        '200':
+          description: 用户信息
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /Users/{userId}/Views:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [Items]
+      summary: 用户视图（媒体库与 Collections 入口）
+      responses:
+        '200':
+          description: 视图列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+  /Users/{userId}/Items:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [Items]
+      summary: 媒体项查询（列表、搜索、过滤、排序、分页）
+      parameters:
+        - $ref: '#/components/parameters/parentId'
+        - $ref: '#/components/parameters/includeItemTypes'
+        - $ref: '#/components/parameters/recursive'
+        - $ref: '#/components/parameters/startIndex'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/sortBy'
+        - $ref: '#/components/parameters/sortOrder'
+        - $ref: '#/components/parameters/searchTerm'
+        - $ref: '#/components/parameters/filters'
+        - $ref: '#/components/parameters/fields'
+      responses:
+        '200':
+          description: 分页结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /Items:
+    get:
+      tags: [Items]
+      summary: 媒体项查询（UserId 通过查询参数或令牌确定）
+      parameters:
+        - name: UserId
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/parentId'
+        - $ref: '#/components/parameters/includeItemTypes'
+        - $ref: '#/components/parameters/recursive'
+        - $ref: '#/components/parameters/startIndex'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/sortBy'
+        - $ref: '#/components/parameters/sortOrder'
+        - $ref: '#/components/parameters/searchTerm'
+      responses:
+        '200':
+          description: 分页结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+  /Users/{userId}/Items/Latest:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [Items]
+      summary: 最近入库（直接返回数组）
+      parameters:
+        - $ref: '#/components/parameters/parentId'
+        - name: Limit
+          in: query
+          schema: { type: integer, default: 20 }
+        - name: IncludeItemTypes
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 影片数组；无结果时为 `[]`
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BaseItemDto' }
+  /Users/{userId}/Items/Resume:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [Items]
+      summary: 继续观看（基于 user_data 中未看完且有播放位置的记录）
+      parameters:
+        - $ref: '#/components/parameters/startIndex'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: 分页结果；空时保留 Items/TotalRecordCount 结构
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+  /Users/{userId}/Items/Counts:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [Items]
+      summary: 媒体数量统计
+      responses:
+        '200':
+          description: 数量对象
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  MovieCount: { type: integer }
+                  SeriesCount: { type: integer }
+                  EpisodeCount: { type: integer }
+                  BoxSetCount: { type: integer }
+                  ItemCount: { type: integer }
+  /Users/{userId}/Items/{itemId}:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+      - $ref: '#/components/parameters/itemId'
+    get:
+      tags: [Items]
+      summary: 条目详情（电影、合集、视图）
+      responses:
+        '200':
+          description: 条目详情；影片包含 Overview、People、MediaSources 等完整字段
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BaseItemDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /Items/{itemId}:
+    parameters:
+      - $ref: '#/components/parameters/itemId'
+    get:
+      tags: [Items]
+      summary: 条目详情（UserId 通过查询参数或令牌确定）
+      parameters:
+        - name: UserId
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 条目详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BaseItemDto' }
+  /Search/Hints:
+    get:
+      tags: [Items]
+      summary: 搜索建议
+      parameters:
+        - name: SearchTerm
+          in: query
+          schema: { type: string }
+        - name: UserId
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/startIndex'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: 搜索建议结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  SearchHints:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        ItemId: { type: string }
+                        Id: { type: string }
+                        Name: { type: string }
+                        Type: { type: string }
+                        MediaType: { type: string }
+                        ProductionYear: { type: integer }
+                        PrimaryImageTag: { type: string }
+                        RunTimeTicks: { type: integer, format: int64 }
+                  TotalRecordCount: { type: integer }
+  /Genres:
+    get:
+      tags: [Items]
+      summary: 类型列表（当前返回合法空结构）
+      responses:
+        '200':
+          description: 类型列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  Items: { type: array, items: { type: object } }
+                  TotalRecordCount: { type: integer }
+  /Shows/NextUp:
+    get:
+      tags: [Items]
+      summary: 下一集/下一项请求（当前影片库返回合法空结构，不写播放记录）
+      parameters:
+        - name: UserId
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 空分页结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+  /Users/{userId}/PlayedItems/{itemId}:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+      - $ref: '#/components/parameters/itemId'
+    post:
+      tags: [State]
+      summary: 标记已看（幂等）
+      responses:
+        '200':
+          description: 更新后的用户状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserItemData' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [State]
+      summary: 取消已看
+      responses:
+        '200':
+          description: 更新后的用户状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserItemData' }
+  /Users/{userId}/FavoriteItems/{itemId}:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+      - $ref: '#/components/parameters/itemId'
+    post:
+      tags: [State]
+      summary: 收藏（幂等）
+      responses:
+        '200':
+          description: 更新后的用户状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserItemData' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [State]
+      summary: 取消收藏
+      responses:
+        '200':
+          description: 更新后的用户状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserItemData' }
+  /Items/{itemId}/Images/{imageType}:
+    parameters:
+      - $ref: '#/components/parameters/itemId'
+      - $ref: '#/components/parameters/imageType'
+    get:
+      tags: [Images]
+      summary: 条目图片（Primary/Thumb/Backdrop）
+      parameters:
+        - name: maxWidth
+          in: query
+          schema: { type: integer }
+        - name: maxHeight
+          in: query
+          schema: { type: integer }
+        - name: api_key
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 图片内容（JPEG/PNG/WebP）
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        '304': { description: ETag 未变化 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 明确缺失（ImageNotFound / ImageUnsupported）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /Items/{itemId}/Images/{imageType}/{imageIndex}:
+    parameters:
+      - $ref: '#/components/parameters/itemId'
+      - $ref: '#/components/parameters/imageType'
+      - name: imageIndex
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Images]
+      summary: 条目图片（Backdrop 索引，含 extrafanart）
+      responses:
+        '200':
+          description: 图片内容
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /Users/{userId}/Items/{itemId}/Images/{imageType}:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+      - $ref: '#/components/parameters/itemId'
+      - $ref: '#/components/parameters/imageType'
+    get:
+      tags: [Images]
+      summary: 通过用户路径获取条目图片
+      responses:
+        '200':
+          description: 图片内容
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /Collections:
+    get:
+      tags: [Collections]
+      summary: 合集（BoxSet）列表
+      responses:
+        '200':
+          description: 分页合集列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+    post:
+      tags: [Collections]
+      summary: 创建合集
+      parameters:
+        - name: Name
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 新建的 BoxSet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BaseItemDto' }
+        '409': { description: 同名合集已存在 }
+  /BoxSets:
+    get:
+      tags: [Collections]
+      summary: 合集列表（旧别名）
+      responses:
+        '200':
+          description: 分页合集列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+  /Collections/{collectionId}:
+    parameters:
+      - name: collectionId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Collections]
+      summary: 重命名合集
+      parameters:
+        - name: Name
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 更新后的 BoxSet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BaseItemDto' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Collections]
+      summary: 删除合集（成员影片保留）
+      responses:
+        '204': { description: 已删除 }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /Collections/{collectionId}/Items:
+    parameters:
+      - name: collectionId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Collections]
+      summary: 合集成员列表
+      responses:
+        '200':
+          description: 成员影片分页结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QueryResult' }
+    post:
+      tags: [Collections]
+      summary: 添加成员（幂等）
+      parameters:
+        - name: Ids
+          in: query
+          description: 逗号分隔的影片 ID；也接受表单或 JSON `{"Ids":["1","2"]}`
+          schema: { type: string }
+      responses:
+        '204': { description: 已添加 }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Collections]
+      summary: 移出成员（不删除影片）
+      parameters:
+        - name: Ids
+          in: query
+          schema: { type: string }
+      responses:
+        '204': { description: 已移出 }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /EmbyNext/Items/{itemId}/Resources:
+    parameters:
+      - $ref: '#/components/parameters/itemId'
+    get:
+      tags: [Extensions]
+      summary: 影片的版本/资源/文件明细与图片可用性
+      responses:
+        '200':
+          description: 分层资源结构
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItemResources' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /EmbyNext/Items/{itemId}/Collections:
+    parameters:
+      - $ref: '#/components/parameters/itemId'
+    get:
+      tags: [Extensions]
+      summary: 影片所属合集 ID 列表
+      responses:
+        '200':
+          description: 合集 ID 数组
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  CollectionIds:
+                    type: array
+                    items: { type: string }
+  /EmbyNext/Admin/Status:
+    get:
+      tags: [Admin]
+      summary: 服务与扫描状态（管理员）
+      responses:
+        '200':
+          description: 状态对象的字段见管理面板
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /EmbyNext/Admin/Scan:
+    post:
+      tags: [Admin]
+      summary: 触发全量增量扫描（管理员，串行）
+      responses:
+        '202':
+          description: 已开始
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  started: { type: boolean }
+        '409': { description: 扫描已在进行 }
+  /EmbyNext/Admin/ScanRuns:
+    get:
+      tags: [Admin]
+      summary: 最近扫描记录
+      responses:
+        '200':
+          description: 扫描记录数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/Anomalies:
+    get:
+      tags: [Admin]
+      summary: 待核对的分段异常资源
+      responses:
+        '200':
+          description: 异常列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/CompatMisses:
+    get:
+      tags: [Admin]
+      summary: 客户端未支持请求记录
+      responses:
+        '200':
+          description: 记录数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/Libraries:
+    get:
+      tags: [Admin]
+      summary: 媒体库与索引数量
+      responses:
+        '200':
+          description: 媒体库数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/Users:
+    get:
+      tags: [Admin]
+      summary: 账号列表
+      responses:
+        '200':
+          description: 账号数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+    post:
+      tags: [Admin]
+      summary: 创建账号
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Name, Password]
+              properties:
+                Name: { type: string }
+                Password: { type: string }
+                IsAdmin: { type: boolean }
+      responses:
+        '200':
+          description: 已创建账号
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '409': { description: 用户已存在 }
+  /EmbyNext/Admin/Users/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [Admin]
+      summary: 删除账号（不能删除当前账号）
+      responses:
+        '204': { description: 已删除 }
+  /EmbyNext/Admin/Users/{id}/Password:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Admin]
+      summary: 重置密码并吊销该账号全部旧令牌
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [Password]
+              properties:
+                Password: { type: string }
+      responses:
+        '204': { description: 已更新 }
+  /EmbyNext/Admin/Cache/Clear:
+    post:
+      tags: [Admin]
+      summary: 清空图片缩略图缓存
+      responses:
+        '204': { description: 已清空 }
+
+components:
+  securitySchemes:
+    EmbyToken:
+      type: apiKey
+      in: header
+      name: X-Emby-Token
+      description: 也可使用 Authorization/X-Emby-Authorization 中的 Token、X-MediaBrowser-Token、X-Api-Key 或查询参数 api_key
+  parameters:
+    userId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string }
+    itemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: string }
+    imageType:
+      name: imageType
+      in: path
+      required: true
+      schema: { type: string, enum: [Primary, Thumb, Backdrop] }
+    parentId:
+      name: ParentId
+      in: query
+      description: 视图 ID、合集 ID 或 BoxSets 视图 `900000999`
+      schema: { type: string }
+    includeItemTypes:
+      name: IncludeItemTypes
+      in: query
+      schema: { type: string, example: Movie }
+    recursive:
+      name: Recursive
+      in: query
+      schema: { type: boolean }
+    startIndex:
+      name: StartIndex
+      in: query
+      schema: { type: integer, default: 0 }
+    limit:
+      name: Limit
+      in: query
+      description: 缺省 100；大页按 1000 行分块读取并完整返回
+      schema: { type: integer }
+    sortBy:
+      name: SortBy
+      in: query
+      schema: { type: string, enum: [SortName, DateCreated, ProductionYear, PremiereDate, CommunityRating, Runtime, Random, Index] }
+    sortOrder:
+      name: SortOrder
+      in: query
+      schema: { type: string, enum: [Ascending, Descending] }
+    searchTerm:
+      name: SearchTerm
+      in: query
+      description: 匹配标题、原名、番号、标签与演员名
+      schema: { type: string }
+    filters:
+      name: Filters
+      in: query
+      description: 逗号分隔，支持 IsPlayed、IsUnplayed、IsFavorite、IsResumable
+      schema: { type: string }
+    fields:
+      name: Fields
+      in: query
+      description: 列表按需附加字段，如 Overview、People
+      schema: { type: string }
+  responses:
+    Unauthorized:
+      description: 未登录或令牌无效/已注销
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: 无权限（用户 ID 与令牌不匹配或需要管理员）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: 资源不存在
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    BadRequest:
+      description: 请求参数错误
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      properties:
+        Error: { type: string }
+        Message: { type: string }
+    UserDto:
+      type: object
+      properties:
+        Name: { type: string }
+        ServerId: { type: string }
+        Id: { type: string }
+        HasPassword: { type: boolean }
+        HasConfiguredPassword: { type: boolean }
+        LastLoginDate: { type: string }
+        Policy:
+          type: object
+          properties:
+            IsAdministrator: { type: boolean }
+            EnableAllFolders: { type: boolean }
+    AuthenticationResult:
+      type: object
+      properties:
+        User: { $ref: '#/components/schemas/UserDto' }
+        AccessToken: { type: string }
+        ServerId: { type: string }
+        SessionInfo:
+          type: object
+          properties:
+            Id: { type: string }
+            UserId: { type: string }
+            UserName: { type: string }
+            Client: { type: string }
+            DeviceId: { type: string }
+            DeviceName: { type: string }
+            ApplicationVersion: { type: string }
+        AuthenticationInfo:
+          type: object
+          properties:
+            Username: { type: string }
+            Password: { type: string }
+            UserId: { type: string }
+    UserItemData:
+      type: object
+      properties:
+        PlaybackPositionTicks: { type: integer, format: int64 }
+        PlayCount: { type: integer }
+        IsFavorite: { type: boolean }
+        Played: { type: boolean }
+        LastPlayedDate: { type: string }
+    BaseItemDto:
+      type: object
+      properties:
+        Name: { type: string }
+        ServerId: { type: string }
+        Id: { type: string }
+        Type: { type: string, enum: [Movie, BoxSet, CollectionFolder] }
+        MediaType: { type: string }
+        IsFolder: { type: boolean }
+        CollectionType: { type: string, enum: [movies, boxsets, tvshows] }
+        Overview: { type: string }
+        ProductionYear: { type: integer }
+        PremiereDate: { type: string }
+        RunTimeTicks: { type: integer, format: int64 }
+        OfficialRating: { type: string }
+        CommunityRating: { type: number, format: double }
+        Genres:
+          type: array
+          items: { type: string }
+        Tags:
+          type: array
+          items: { type: string }
+        Studios:
+          type: array
+          items:
+            type: object
+            properties:
+              Name: { type: string }
+              Id: { type: string }
+        People:
+          type: array
+          items:
+            type: object
+            properties:
+              Name: { type: string }
+              Id: { type: string }
+              Role: { type: string }
+              Type: { type: string }
+              ProviderIds:
+                type: object
+                additionalProperties: { type: string }
+        ProviderIds:
+          type: object
+          additionalProperties: { type: string }
+        ImageTags:
+          type: object
+          additionalProperties: { type: string }
+        BackdropImageTags:
+          type: array
+          items: { type: string }
+        UserData: { $ref: '#/components/schemas/UserItemData' }
+        LocationType: { type: string }
+        SortName: { type: string }
+        DateCreated: { type: string }
+        Etag: { type: string }
+        ChildCount: { type: integer }
+        RecursiveItemCount: { type: integer }
+        MediaSources:
+          type: array
+          items: { $ref: '#/components/schemas/MediaSourceInfo' }
+    MediaSourceInfo:
+      type: object
+      properties:
+        Protocol: { type: string }
+        Id: { type: string, description: 资源持久化 ID }
+        Type: { type: string }
+        Container: { type: string }
+        Name: { type: string, example: IPX-967-ltx }
+        IsRemote: { type: boolean }
+        SupportsDirectPlay: { type: boolean }
+        MediaStreams:
+          type: array
+          items: { type: object }
+    QueryResult:
+      type: object
+      properties:
+        Items:
+          type: array
+          items: { $ref: '#/components/schemas/BaseItemDto' }
+        TotalRecordCount: { type: integer }
+        StartIndex: { type: integer }
+    ItemResources:
+      type: object
+      properties:
+        itemId: { type: string }
+        name: { type: string }
+        code: { type: string }
+        versions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              name: { type: string, example: LTX }
+              resources:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer, format: int64 }
+                    label: { type: string, example: IPX-967-ltx }
+                    segmented: { type: boolean }
+                    status: { type: string, enum: [ok, needs_review] }
+                    anomalyReason: { type: string }
+                    files:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id: { type: integer, format: int64 }
+                          fileName: { type: string }
+                          relativePath: { type: string }
+                          segment: { type: integer }
+                          sizeBytes: { type: integer, format: int64 }
+        images:
+          type: object
+          properties:
+            hasPrimary: { type: boolean }
+            hasThumb: { type: boolean }
+            backdrops: { type: integer }

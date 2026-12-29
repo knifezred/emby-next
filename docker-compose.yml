@@ -1,0 +1,34 @@
+services:
+  emby-next:
+    build: .
+    image: emby-next:local
+    container_name: emby-next
+    restart: unless-stopped
+    ports:
+      - "8097:8097"
+    # 初始内存上限 512 MiB；Go 软限制 256 MiB（不覆盖系统与 SQLite 全部开销）
+    mem_limit: 512m
+    environment:
+      EMBYNEXT_ADDR: ":8097"
+      EMBYNEXT_DATA_DIR: /data
+      EMBYNEXT_SERVER_NAME: "EmbyNext"
+      EMBYNEXT_MEM_LIMIT_MB: "256"
+      GOMEMLIMIT: "256MiB"
+      EMBYNEXT_SCAN_ON_START: "1"
+      # 首次启动自动创建管理员；上线前请改为强密码
+      EMBYNEXT_ADMIN_USER: "${EMBYNEXT_ADMIN_USER:-admin}"
+      EMBYNEXT_ADMIN_PASSWORD: "${EMBYNEXT_ADMIN_PASSWORD:-change-me-now}"
+      # 多个媒体库用逗号分隔：Name1=/media/movies,Name2=/media/anime
+      EMBYNEXT_LIBRARIES: "${EMBYNEXT_LIBRARIES:-影片=/media/movies}"
+      TZ: Asia/Shanghai
+    volumes:
+      # SQLite（含 WAL）、图片缓存、日志放在 NAS 本地盘
+      - ./data:/data
+      # 媒体目录只读挂载（STRM / NFO / 海报 / 字幕）
+      - ${EMBYNEXT_MEDIA_PATH:-./sample-media}:/media/movies:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8097/System/Ping >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

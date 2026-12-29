@@ -1,0 +1,9 @@
+.git
+data
+sample-media
+*.db
+*.db-wal
+*.db-shm
+emby-next
+emby-next.exe
+*.log
