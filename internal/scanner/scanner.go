@@ -102,6 +102,7 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 	}
 	res.RunID = runID
 	finish := func(status, errText string) ScanResult {
+		res.Added, res.Updated = s.takeBatchCounts(lib.ID)
 		res.Status = status
 		res.Error = errText
 		res.DurationMs = time.Since(start).Milliseconds()
@@ -145,6 +146,19 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 	}
 
 	seen := make(map[string]struct{}, len(discovered))
+	for _, d := range discovered {
+		seen[d.DirKey] = struct{}{}
+	}
+	fail := func(err error) ScanResult {
+		if errors.Is(err, errReview) {
+			return finish(StatusAborted, err.Error())
+		}
+		return finish(StatusError, err.Error())
+	}
+	prepared, err := s.planMoves(ctx, lib.ID, discovered, signatures, seen)
+	if err != nil {
+		return fail(err)
+	}
 	batch := make([]*pendingMovie, 0, s.cfg.ScanBatchSize)
 	flush := func() error {
 		if len(batch) == 0 {
@@ -159,24 +173,26 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 		if ctx.Err() != nil {
 			return finish(StatusError, ctx.Err().Error())
 		}
-		seen[d.DirKey] = struct{}{}
 		if sig, ok := signatures[d.DirKey]; ok && sig == d.Signature {
 			res.DirsSkipped++
 			continue
 		}
-		pm := s.buildPendingMovie(d)
+		pm := prepared[d.DirKey]
+		if pm == nil {
+			pm = s.buildPendingMovie(d)
+		}
 		res.Files += pm.FileCount
 		res.Resources += pm.ResourceCount
 		res.Anomalies += pm.AnomalyCount
 		batch = append(batch, pm)
 		if len(batch) >= s.cfg.ScanBatchSize {
 			if err := flush(); err != nil {
-				return finish(StatusError, err.Error())
+				return fail(err)
 			}
 		}
 	}
 	if err := flush(); err != nil {
-		return finish(StatusError, err.Error())
+		return fail(err)
 	}
 
 	// Only remove disappeared movies when the walk was complete (no unreadable
@@ -184,17 +200,13 @@ func (s *Scanner) ScanLibrary(ctx context.Context, lib store.Library) ScanResult
 	if walkErrs == 0 {
 		removed, err := s.removeUnseen(ctx, lib.ID, seen)
 		if err != nil {
-			return finish(StatusError, err.Error())
+			return fail(err)
 		}
 		res.Removed = removed
 	} else {
 		s.log.Warn("scan had unreadable directories; skipping removal pass", "library", lib.Name, "errors", walkErrs)
 	}
 
-	// Count added/updated from DB changes recorded during flush via applyBatch.
-	added, updated := s.takeBatchCounts(lib.ID)
-	res.Added = added
-	res.Updated = updated
 	return finish(StatusCompleted, "")
 }
 
@@ -312,11 +324,19 @@ func (s *Scanner) removeUnseen(ctx context.Context, libID int64, seen map[string
 	}
 	err = s.db.Write(func(ctx context.Context, tx *sql.Tx) error {
 		for _, p := range stale {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM movies WHERE id = ?", p.id); err != nil {
+			// A missing directory may be a move without a usable external ID.
+			// Guard in the writer transaction so a concurrent favorite cannot be lost.
+			result, err := tx.ExecContext(ctx, `DELETE FROM movies WHERE id=? AND library_id=? AND dir_key=?
+				AND NOT EXISTS (SELECT 1 FROM user_data WHERE movie_id=movies.id)
+				AND NOT EXISTS (SELECT 1 FROM collection_items WHERE movie_id=movies.id)`, p.id, libID, p.key)
+			if err != nil {
 				return err
 			}
-		}
-		for _, p := range stale {
+			if n, err := result.RowsAffected(); err != nil {
+				return err
+			} else if n == 0 {
+				return fmt.Errorf("%w: retained missing movie %q with user history or collection membership", errReview, p.key)
+			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM dir_state WHERE library_id = ? AND dir_key = ?", libID, p.key); err != nil {
 				return err
 			}
@@ -510,6 +530,7 @@ func imageVersionTag(m fileMeta, ok bool) string {
 // ---- pending movie construction ----
 
 type pendingMovie struct {
+	previousDir   *string
 	DirKey        string
 	DirPath       string
 	Signature     string
@@ -719,12 +740,20 @@ func nullStr(p *string) any {
 func applyMovie(ctx context.Context, a *batchApplier, libID int64, pm *pendingMovie, now string) (isNew bool, err error) {
 	// Resolve existing movie id.
 	var movieID int64
-	row := a.queryRow(ctx, "sel_movie", "SELECT id FROM movies WHERE library_id = ? AND dir_key = ?", libID, pm.DirKey)
+	key := pm.DirKey
+	if pm.previousDir != nil {
+		key = *pm.previousDir
+	}
+	var previousCode, previousIDs string
+	row := a.queryRow(ctx, "sel_movie", "SELECT id,code,provider_ids FROM movies WHERE library_id = ? AND dir_key = ?", libID, key)
 	if row == nil {
 		return false, errors.New("prepare sel_movie failed")
 	}
-	err = row.Scan(&movieID)
+	err = row.Scan(&movieID, &previousCode, &previousIDs)
 	if errors.Is(err, sql.ErrNoRows) {
+		if pm.previousDir != nil {
+			return false, fmt.Errorf("%w: move source %q changed", errReview, key)
+		}
 		isNew = true
 		providerJSON, _ := json.Marshal(pm.ProviderIDs)
 		res, err := a.exec(ctx, "ins_movie", `INSERT INTO movies(library_id, dir_path, dir_key, has_nfo, code, nfo_num, title, original_title, sort_title, year, premiered, runtime_ticks, overview, rating, official_rating, studio, genres, tags, provider_ids, poster_ver, thumb_ver, fanart_ver, created_at, updated_at)
@@ -738,6 +767,14 @@ func applyMovie(ctx context.Context, a *batchApplier, libID int64, pm *pendingMo
 	} else if err != nil {
 		return false, err
 	} else {
+		if err := checkIdentity(previousCode, previousIDs, pm); err != nil {
+			return false, err
+		}
+		if pm.previousDir != nil {
+			if err := moveMovie(ctx, a.tx, libID, movieID, pm); err != nil {
+				return false, err
+			}
+		}
 		providerJSON, _ := json.Marshal(pm.ProviderIDs)
 		if _, err := a.exec(ctx, "upd_movie", `UPDATE movies SET dir_path=?, has_nfo=?, code=?, nfo_num=?, title=?, original_title=?, sort_title=?, year=?, premiered=?, runtime_ticks=?, overview=?, rating=?, official_rating=?, studio=?, genres=?, tags=?, provider_ids=?, poster_ver=?, thumb_ver=?, fanart_ver=?, updated_at=? WHERE id=?`,
 			pm.DirPath, boolToInt(pm.HasNFO), pm.Code, pm.NFONum, pm.Title, pm.OriginalTitle, pm.SortTitle, nullIntPtr(pm.Year), pm.Premiered, nullInt64Ptr(pm.RuntimeTicks), pm.Overview, nullFloatPtr(pm.Rating), pm.OfficialRating, pm.Studio,
