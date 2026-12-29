@@ -24,7 +24,7 @@ type Parsed struct {
 	Segment       int    // 0 = not a CD segment
 	BaseStem      string // stem with CD marker removed
 	ResourceLabel string // original resource base name (for display)
-	ResourceKey   string // grouping key: single:<base> or cd:<base>
+	ResourceKey   string // grouping key: file:<filename> or cd:<base>
 	Segmented     bool
 	Ambiguous     bool
 	Note          string
@@ -202,11 +202,12 @@ func ParseFileName(fileName, code string) Parsed {
 	p.Segmented = seg > 0
 	p.BaseStem = base
 	p.ResourceLabel = base
-	mode := "single:"
+	// Version aliases are case-insensitive, independent filenames are not.
+	// Use the full on-disk name, including the original extension.
+	p.ResourceKey = "file:" + fileName
 	if p.Segmented {
-		mode = "cd:"
+		p.ResourceKey = "cd:" + strings.ToLower(strings.TrimSpace(base))
 	}
-	p.ResourceKey = mode + strings.ToLower(strings.TrimSpace(base))
 	p.Ambiguous = ambiguous
 	p.Note = note
 	return p
@@ -420,7 +421,13 @@ func GroupFiles(movieCode string, files []FileInput) GroupResult {
 		sort.SliceStable(vg.Resources, func(i, j int) bool {
 			a, b := vg.Resources[i], vg.Resources[j]
 			if a.Label != b.Label {
-				return naturalLess(a.Label, b.Label)
+				if naturalLess(a.Label, b.Label) {
+					return true
+				}
+				if naturalLess(b.Label, a.Label) {
+					return false
+				}
+				return a.Label < b.Label
 			}
 			if a.Segmented != b.Segmented {
 				return !a.Segmented

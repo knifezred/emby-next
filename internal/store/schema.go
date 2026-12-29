@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -217,13 +217,36 @@ CREATE INDEX IF NOT EXISTS idx_compat_misses_created ON compat_misses(created_at
 
 func (db *DB) migrate() error {
 	var version int
-	_ = db.writeDB.QueryRow("PRAGMA user_version").Scan(&version)
+	if err := db.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
 	if _, err := db.writeDB.Exec(schemaSQL); err != nil {
 		return fmt.Errorf("apply schema: %w", err)
 	}
 	if version < schemaVersion {
-		if _, err := db.writeDB.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+		tx, err := db.writeDB.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if version == 1 {
+			// v1 folded case and dropped extensions for ordinary files. Keep
+			// existing IDs, but force a rescan of any merged groups for splitting.
+			if _, err := tx.Exec(`UPDATE dir_state SET signature='' WHERE (library_id,dir_key) IN (
+				SELECT m.library_id,m.dir_key FROM movies m JOIN resources r ON r.movie_id=m.id
+				JOIN media_files f ON f.resource_id=r.id WHERE r.segmented=0
+				GROUP BY r.id HAVING COUNT(*)>1);
+				UPDATE resources SET normalized='file:' || (
+					SELECT f.file_name FROM media_files f WHERE f.resource_id=resources.id ORDER BY f.id LIMIT 1)
+				WHERE segmented=0 AND EXISTS(SELECT 1 FROM media_files f WHERE f.resource_id=resources.id)`); err != nil {
+				return fmt.Errorf("migrate file resource keys: %w", err)
+			}
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 			return fmt.Errorf("set user_version: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return err
 		}
 	}
 	// Verify WAL is active; the plan requires SQLite WAL on local disk.
