@@ -1,0 +1,10 @@
+/data/
+*.db
+*.db-wal
+*.db-shm
+/emby-next
+/emby-next.exe
+/bin/
+/dist/
+*.log
+coverage.out
