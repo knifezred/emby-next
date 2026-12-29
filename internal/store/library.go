@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"fmt"
 )
 
 // Library is an indexed media root.
@@ -25,21 +25,25 @@ func (db *DB) SyncLibraries(ctx context.Context, libs []Library) error {
 			if l.Type == "" {
 				l.Type = "movies"
 			}
-			var id int64
-			err := tx.QueryRowContext(ctx, "SELECT id FROM libraries WHERE path = ?", l.Path).Scan(&id)
-			if errors.Is(err, sql.ErrNoRows) {
-				if _, err := tx.ExecContext(ctx, "INSERT INTO libraries(name, path, type, created_at, updated_at) VALUES(?,?,?,?,?)", l.Name, l.Path, l.Type, now, now); err != nil {
-					// Name collision with another path: fall back to a suffixed display name.
-					if _, err2 := tx.ExecContext(ctx, "INSERT INTO libraries(name, path, type, created_at, updated_at) VALUES(?,?,?,?,?)", l.Name+" ("+l.Path+")", l.Path, l.Type, now, now); err2 != nil {
-						return err2
-					}
+			// A display name is not proof that two roots contain the same
+			// movies. Keep the old library and resolve collisions on every sync,
+			// including restarts with an already registered path.
+			name := l.Name
+			for suffix := 2; ; suffix++ {
+				var taken bool
+				if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM libraries WHERE name=? AND path<>?)", name, l.Path).Scan(&taken); err != nil {
+					return err
 				}
-				continue
+				if !taken {
+					break
+				}
+				name = fmt.Sprintf("%s (%d)", l.Name, suffix)
 			}
+			_, err := tx.ExecContext(ctx, `INSERT INTO libraries(name,path,type,created_at,updated_at)
+				VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET
+				name=excluded.name, type=excluded.type, updated_at=excluded.updated_at
+				WHERE libraries.name<>excluded.name OR libraries.type<>excluded.type`, name, l.Path, l.Type, now, now)
 			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, "UPDATE libraries SET name = ?, type = ?, updated_at = ? WHERE id = ?", l.Name, l.Type, now, id); err != nil {
 				return err
 			}
 		}
