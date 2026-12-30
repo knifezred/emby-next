@@ -17,7 +17,7 @@
 | 用户状态 | 收藏/取消、标记已看/取消；同账号跨端一致、不同账号隔离；重扫后保留；不会因浏览/详情/扫描写入播放记录 |
 | 合集 | BoxSet 查询、创建、重命名、添加/移出成员、删除合集；移出成员不删除影片 |
 | 增量扫描 | 目录签名比对跳过未变化目录、按 200～500 项批量提交、不可达或异常变空时保留原索引、单扫描队列 |
-| Web 与管理 | 内嵌 Web：登录、首页、影片网格无限滚动、搜索、详情（多版本/资源/文件/CD 分段核对）、收藏/已看、合集管理、`#/admin` 管理面板 |
+| Web 与管理 | 自建 Web 拆分为「影视媒体中心」（`#/`：沉浸式首页、电影、搜索、演员作品、详情、收藏/已看、合集）与「媒体管理中心」（`#/admin/*`：概览、媒体库、扫描任务、媒体资源、异常与兼容、存储与缓存、账号；文件/重复/元数据/演员标签/设置/日志为占位页）；Vue 3 + Vite，管理端按需加载 Naive UI |
 | 兼容性观测 | 未实现路径按客户端/版本/路径模板/状态码写入 `compat_misses`，管理面板可查看 |
 | 扩展 | WebSocket 状态通知（`UserDataChanged`/`LibraryChanged`）、`NextUp` 返回合法空结构 |
 
@@ -38,11 +38,27 @@ go build -o bin/emby-next ./cmd/emby-next
 ./bin/emby-next serve -data ./data -library '影片=D:/media/strm'
 ```
 
-打开 `http://<服务器IP>:8097/` 使用自建 Web；第三方 App（Hills / VidHub）选择 Emby 类型，填写同一地址与新账号即可登录测试。
+打开 `http://<服务器IP>:8097/` 进入「影视媒体中心」；管理员可通过头像菜单中的「媒体管理后台」进入 `#/admin/overview`（直接访问 `/admin` 也会落到后台）。第三方 App（Hills / VidHub）选择 Emby 类型，填写同一地址与新账号即可登录测试。
 
 同一个数据目录会保留之前登记的媒体库。各库根目录不能相互包含，例如登记 `D:/media` 后不能再把 `D:/media/strm` 登记为另一个库。重叠时启动或扫描会报错，原索引保留。
 
 命令行 `scan` 会输出各库的扫描结果。全部完成时退出码为 0，任一库中止或出错时为 1，参数或初始化配置错误时为 2。管理面板同一时间只接受一轮扫描，重复请求返回 HTTP 409。
+
+Web 后台入口：`http://<host>:8097/#/admin/overview`（管理员头像菜单「媒体管理后台」或直接访问 `/admin`）。普通账号进入后台路由会看到无权限页面，后台接口层仍由 `requireAdmin` 校验。
+
+### 前端开发（可选）
+
+```bash
+cd web
+npm ci
+npm run dev     # Vite 开发服务器 :5173，接口代理到 :8097
+npm test        # Vitest：路由守卫、搜索竞态、跨端状态同步
+npm run build   # 输出到 internal/webui/static（构建产物已提交，go build 直接可用）
+```
+
+- 影视媒体中心使用自研影视组件与沉浸式主题；媒体管理中心使用独立 `AdminLayout`、紧凑石墨灰主题与 Naive UI（DataTable / Modal / Drawer），且仅在进入 `#/admin/*` 时按需加载。
+- 两端共享同一 API 客户端、登录会话与 WebSocket；手写路由守卫拦截非管理员进入后台（服务端仍为最终权限边界）。
+- 修改 `web/src` 后需重新 `npm run build` 并提交 `internal/webui/static` 构建产物，保证 `go build` / Docker 构建不依赖 Node。
 
 ### Docker Compose
 
@@ -179,9 +195,12 @@ Web 管理面板入口：`http://<host>:8097/#/admin`（登录管理员后顶部
 ```bash
 go test ./... -count=1                 # 单元测试 + HTTP 集成测试
 go vet ./...
-node --test internal/webui/app.test.cjs  # Node.js 24，无需安装 npm 依赖
+cd web && npm ci && npm test           # 前端 Vitest
+cd web && npm run build                # 重新生成内嵌静态资源
 EMBYNEXT_PERF=1 go test ./internal/emby -run TestBrowseSeventyThousandMovies -v -count=1   # 7 万条基准
 ```
+
+前端测试覆盖：路由守卫（未登录跳转、普通账号访问后台被拦截、安全 `next` 校验）、搜索请求竞态（旧响应不覆盖新结果）、收藏/已看列表跨设备 WebSocket 状态同步。CI 在 Ubuntu 与 Windows 双矩阵执行前端测试与构建、`go mod verify`、`go vet` 与全部 Go 测试。
 
 测试覆盖：文件名归组全部用例、NFO 解析（空评分/演员外部 ID 隔离/容错）、增量扫描 ID 稳定性与异常保护、双前缀路由、登录（JSON/表单）、错误密码、注销后令牌失效、服务器 ID 重启不变、列表分页（7 条一页全量遍历无重复/无遗漏、大页 200 条不截断、稳定排序）、搜索、Latest 数组/空数组、Resume 空结构、Counts、详情与 MediaSources、资源扩展、图片与缺失状态、收藏/已看幂等与跨账号隔离、重扫保留状态、合集全生命周期（移出成员不删影片）、WebSocket 通知与未鉴权拒绝、兼容缺失记录。
 
@@ -194,7 +213,15 @@ internal/store/         SQLite 存储：单写队列、读池、迁移、用户/
 internal/scanner/       目录发现、文件名归组、NFO 解析、本地图片定位、增量扫描
 internal/images/        缩略图磁盘缓存与并发/容量控制
 internal/emby/          Emby 兼容 API、WebSocket、扩展与管理接口
-internal/webui/         内嵌 Web UI（原生 JS/CSS，无构建步骤）
+internal/webui/         内嵌 Web：serve index + /static 构建产物（由 web/ 构建生成）
+web/                    前端源码（Vue 3 + Vite + Vue Router + Naive UI 管理端）
+  src/layouts/          MediaLayout（影视媒体中心）与 AdminLayout（媒体管理中心）
+  src/views/media/      前台页面：首页、电影/搜索/收藏/已看/演员作品、详情、合集、登录
+  src/views/admin/      后台页面：概览、媒体库、扫描、媒体资源、异常、账号、存储、规划中占位
+  src/components/       影视组件（海报卡片/行、人物卡片）与通用浮层
+  tests/                Vitest 测试
+docs/frontend-split-plan.md   前后台拆分方案与确认决策
+docs/architecture-split-log.md 拆分实施日志
 docs/openapi.yaml       OpenAPI 3.0.3 接口草案（已实现 + 暂缓的播放接口标记）
 Dockerfile / docker-compose.yml / Makefile
 ```

@@ -1,4 +1,4 @@
-.PHONY: build run test vet fmt docker clean
+.PHONY: build run test vet fmt docker clean web-install web-build web-test web-dev check
 
 BIN := emby-next
 
@@ -10,6 +10,20 @@ run: build
 
 test:
 	go test ./... -count=1
+
+test-web:
+	cd web && npm test
+
+web-install:
+	cd web && npm ci
+
+web-build:
+	cd web && npm run build
+
+web-dev:
+	cd web && npm run dev
+
+check: vet test test-web
 
 perf:
 	EMBYNEXT_PERF=1 go test ./internal/emby -run TestBrowseSeventyThousandMovies -v -count=1 -timeout 600s

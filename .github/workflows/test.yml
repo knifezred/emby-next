@@ -23,7 +23,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Frontend test and build
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
       - run: go mod verify
       - run: go vet ./...
       - run: go test ./... -count=1
-      - run: node --test internal/webui/app.test.cjs
