@@ -94,6 +94,85 @@
     return { group: 'EmbyNext', title: '页面' };
   }
 
+  /* ---------------- overlays: drawer & dialog ---------------- */
+  let modalResolve = null;
+  function closeDrawer() {
+    const root = document.getElementById('drawer-root');
+    if (root) root.innerHTML = '';
+  }
+  function openDrawer(opts) {
+    const root = document.getElementById('drawer-root');
+    if (!root) return;
+    root.innerHTML = `
+      <div class="drawer-layer" role="dialog" aria-modal="true" aria-label="${esc(opts.title || '')}">
+        <div class="drawer-scrim" data-close></div>
+        <section class="drawer-panel">
+          <div class="drawer-head">
+            <div>
+              <h2 class="drawer-title">${esc(opts.title || '')}</h2>
+              ${opts.sub ? `<p class="drawer-sub">${esc(opts.sub)}</p>` : ''}
+            </div>
+            <button type="button" class="modal-close" data-close aria-label="关闭">${icon('x')}</button>
+          </div>
+          <div class="drawer-body">${opts.body || ''}</div>
+          ${opts.foot ? `<div class="drawer-foot">${opts.foot}</div>` : ''}
+        </section>
+      </div>`;
+    qa(root, '[data-close]').forEach((el) => el.addEventListener('click', closeDrawer));
+    if (typeof opts.onMount === 'function') opts.onMount(root);
+  }
+  function closeModal(value) {
+    const root = document.getElementById('modal-root');
+    if (root) root.innerHTML = '';
+    const resolve = modalResolve;
+    modalResolve = null;
+    if (resolve) resolve(value === undefined ? null : value);
+  }
+  function openModal(opts) {
+    return new Promise((resolve) => {
+      const root = document.getElementById('modal-root');
+      if (!root) { resolve(null); return; }
+      modalResolve = resolve;
+      const inputHtml = opts.input
+        ? `<div class="modal-field"><div class="field"><label for="modal-input">${esc(opts.input.label || '')}</label><input type="${opts.input.type || 'text'}" id="modal-input" value="${esc(opts.input.value || '')}" placeholder="${esc(opts.input.placeholder || '')}" autocomplete="off"></div></div>`
+        : '';
+      root.innerHTML = `
+        <div class="modal-layer" role="dialog" aria-modal="true" aria-label="${esc(opts.title || '')}">
+          <div class="modal-scrim" data-modal-cancel></div>
+          <div class="modal-card">
+            <div class="modal-head">
+              <h3 class="modal-title">${esc(opts.title || '')}</h3>
+              <button type="button" class="modal-close" data-modal-cancel aria-label="关闭">${icon('x', 'sm')}</button>
+            </div>
+            ${opts.desc ? `<p class="modal-desc">${esc(opts.desc)}</p>` : ''}
+            ${opts.html || ''}
+            ${inputHtml}
+            <div class="modal-actions">
+              <button type="button" class="btn ghost" data-modal-cancel>取消</button>
+              <button type="button" class="btn ${opts.danger ? 'danger' : 'primary'}" id="modal-confirm">${esc(opts.confirmText || '确认')}</button>
+            </div>
+          </div>
+        </div>`;
+      qa(root, '[data-modal-cancel]').forEach((b) => b.addEventListener('click', () => closeModal(null)));
+      const input = document.getElementById('modal-input');
+      const confirm = document.getElementById('modal-confirm');
+      const submit = () => {
+        if (opts.input) {
+          const v = input ? String(input.value || '').trim() : '';
+          if (!v) { toast(opts.input.requiredMessage || '请输入内容', true); if (input?.focus) input.focus(); return; }
+          closeModal(v);
+        } else {
+          closeModal(true);
+        }
+      };
+      if (confirm) confirm.addEventListener('click', submit);
+      if (input) {
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+        setTimeout(() => { try { input.focus(); if (input.select) input.select(); } catch (e) {} }, 30);
+      }
+    });
+  }
+
   function esc(v) {
     return String(v == null ? '' : v)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -871,7 +950,7 @@
 
   /* ---------------- detail ---------------- */
   async function renderDetail(seq, id) {
-    viewEl().innerHTML = `<div class="empty"><span class="spinner"></span>加载中…</div>`;
+    viewEl().innerHTML = `<div class="empty block"><div class="big"><span class="spinner"></span></div><div class="empty-title">正在加载影片详情…</div></div>`;
     const [item, res, cols, allCols] = await Promise.all([
       api(`/Users/${uid()}/Items/${encodeURIComponent(id)}`),
       api(`/EmbyNext/Items/${encodeURIComponent(id)}/Resources`).catch(() => null),
@@ -881,11 +960,15 @@
     if (seq !== renderSeq) return;
     const ud = item.UserData || {};
     const member = new Set((cols && cols.CollectionIds) || []);
+    const collections = (allCols && allCols.Items) || [];
+    const bd = (i, w) => `/Items/${encodeURIComponent(item.Id)}/Images/Backdrop/${i}?maxWidth=${w}&api_key=${encodeURIComponent(state.token)}`;
+    const backdrops = (res && res.images && res.images.backdrops) || 0;
+
     const meta = [];
     if (item.ProductionYear) meta.push(`<span class="meta-pill">${item.ProductionYear}</span>`);
-    if (item.PremiereDate) meta.push(`<span class="meta-pill">${esc(String(item.PremiereDate).slice(0, 10))}</span>`);
+    if (item.PremiereDate) meta.push(`<span class="meta-pill">${icon('clock', 'sm')}${esc(String(item.PremiereDate).slice(0, 10))}</span>`);
     if (item.RunTimeTicks) meta.push(`<span class="meta-pill">${esc(fmtRuntime(item.RunTimeTicks))}</span>`);
-    if (item.CommunityRating) meta.push(`<span class="meta-pill">★ ${Number(item.CommunityRating).toFixed(1)}</span>`);
+    if (item.CommunityRating) meta.push(`<span class="meta-pill rating">${icon('star', 'sm')} ${Number(item.CommunityRating).toFixed(1)}</span>`);
     if (item.OfficialRating) meta.push(`<span class="meta-pill">${esc(item.OfficialRating)}</span>`);
     if (res && res.code) meta.push(`<span class="meta-pill mono">${esc(res.code)}</span>`);
 
@@ -893,128 +976,202 @@
     if (res && res.versions && res.versions.length) {
       versionsHtml = res.versions.map((v) => `
         <div class="version-block">
-          <div class="version-name">${esc(v.name)} <span class="muted" style="font-weight:400;font-size:13px">${v.resources.length} 份资源</span></div>
+          <div class="version-head">
+            <span class="version-name">${esc(v.name)}</span>
+            <span class="badge plain">${v.resources.length} 份资源</span>
+          </div>
           ${v.resources.map((r) => `
-            <div class="resource-card">
+            <div class="resource-card ${r.status !== 'ok' ? 'review' : ''}">
               <div class="resource-head">
                 <span class="resource-label">${esc(r.label)}</span>
-                ${r.segmented ? `<span class="badge">CD 分段 ${r.files.length} 段</span>` : `<span class="badge">完整</span>`}
-                ${r.status !== 'ok' ? `<span class="badge warn">待核对</span>` : ''}
+                ${r.segmented ? `<span class="badge accent">${icon('layers', 'sm')}CD 分段 ${r.files.length} 段</span>` : `<span class="badge plain">完整</span>`}
+                ${r.status !== 'ok' ? `<span class="badge warn">${icon('alert', 'sm')}待核对</span>` : ''}
               </div>
-              ${r.anomalyReason ? `<div class="anomaly">⚠ ${esc(r.anomalyReason)}</div>` : ''}
+              ${r.anomalyReason ? `<div class="anomaly">${icon('alert', 'sm')}${esc(r.anomalyReason)}</div>` : ''}
               ${r.files.map((f) => `
                 <div class="file-row">
-                  ${f.segment ? `<span class="seg-tag">CD${f.segment}</span>` : ''}
+                  ${f.segment ? `<span class="seg-tag">CD${f.segment}</span>` : `${icon('film', 'sm')}`}
                   <span class="file-name">${esc(f.fileName)}</span>
-                  <span>${esc(f.relativePath)}</span>
+                  <span class="file-path">${esc(f.relativePath)}</span>
                 </div>`).join('')}
             </div>`).join('')}
         </div>`).join('');
     } else {
-      versionsHtml = '<div class="muted">无版本 / 资源信息</div>';
+      versionsHtml = '<div class="dim">无版本 / 资源信息</div>';
     }
 
-    const backdrops = (res && res.images && res.images.backdrops) || 0;
     let backdropHtml = '';
     if (backdrops > 0) {
       let imgs = '';
-      const bd = (i, w) => `/Items/${encodeURIComponent(item.Id)}/Images/Backdrop/${i}?maxWidth=${w}&api_key=${encodeURIComponent(state.token)}`;
       for (let i = 0; i < Math.min(backdrops, 8); i++) {
-        imgs += `<a href="${bd(i, 1280)}" target="_blank" style="display:block"><img src="${bd(i, 300)}" style="width:180px;height:101px;object-fit:cover;border-radius:8px;border:1px solid var(--border)" alt="剧照 ${i + 1}"></a>`;
+        imgs += `<a class="backdrop-item" href="${bd(i, 1600)}" target="_blank" rel="noopener"><img loading="lazy" decoding="async" src="${bd(i, 360)}" alt="剧照 ${i + 1}"></a>`;
       }
-      backdropHtml = `<div class="section"><h2>剧照 <span class="count">${backdrops} 张</span></h2><div class="chips">${imgs}</div></div>`;
+      backdropHtml = `
+        <section class="section">
+          <div class="section-head"><h2>${icon('image', 'sm')} 剧照 <span class="count">${backdrops} 张</span></h2></div>
+          <div class="backdrop-grid">${imgs}</div>
+        </section>`;
     }
 
-    const people = (item.People || []).map((p) => `<span class="chip actor"><span>${esc(p.Name)}</span>${p.Role ? `<span class="role">${esc(p.Role)}${p.Type && p.Type !== 'Actor' ? ' · ' + esc(p.Type) : ''}</span>` : (p.Type && p.Type !== 'Actor' ? `<span class="role">${esc(p.Type)}</span>` : '')}</span>`).join('');
-    const genres = (item.Genres || []).map((g) => `<span class="chip">${esc(g)}</span>`).join('');
-    const tags = (item.Tags || []).map((t) => `<span class="chip">${esc(t)}</span>`).join('');
-    const collections = (allCols && allCols.Items) || [];
+    const people = (item.People || []).map((p) => {
+      const roleParts = [];
+      if (p.Role) roleParts.push(p.Role);
+      if (p.Type && p.Type !== 'Actor') roleParts.push(p.Type === 'Director' ? '导演' : (p.Type === 'Writer' ? '编剧' : p.Type));
+      const role = roleParts.join(' · ');
+      return `<div class="person-card"><span class="person-avatar">${esc((p.Name || '?').slice(0, 1))}</span><span class="person-copy"><span class="person-name">${esc(p.Name)}</span>${role ? `<span class="person-role">${esc(role)}</span>` : ''}</span></div>`;
+    }).join('');
+    const genres = (item.Genres || []).map((g) => `<span class="chip genre">${esc(g)}</span>`).join('');
+    const tags = (item.Tags || []).map((t) => `<span class="chip tag">#${esc(t)}</span>`).join('');
+
     const collectionsHtml = collections.length ? collections.map((c) => `
-      <label class="collection-check"><input type="checkbox" class="col-cb" data-cid="${esc(c.Id)}" ${member.has(c.Id) ? 'checked' : ''}> ${esc(c.Name)} <span class="muted">(${c.ChildCount || 0})</span></label>`).join('') : '<div class="muted">还没有合集</div>';
+      <label class="collection-check"><input type="checkbox" class="col-cb" data-cid="${esc(c.Id)}" ${member.has(c.Id) ? 'checked' : ''}><span>${esc(c.Name)}</span><span class="col-count">${c.ChildCount || 0} 部</span></label>`).join('') : '<div class="dim">还没有合集，可在下方新建。</div>';
 
     viewEl().innerHTML = `
-      <a class="btn small" href="#/" style="margin-bottom:14px;display:inline-block">← 返回</a>
-      <div class="detail-top">
-        <div class="detail-poster">
-          <div class="placeholder" style="position:relative">🎬 无海报</div>
-          <img src="${imageURL(item.Id, 'Primary', 480)}" alt="" onerror="this.style.display='none'">
+      <div class="page">
+        <div class="page-head" style="margin-bottom:16px">
+          <a class="btn ghost small" href="#/">${icon('arrowLeft', 'sm')}返回首页</a>
         </div>
-        <div>
-          <h1 class="detail-title">${esc(item.Name)}</h1>
-          ${item.OriginalTitle ? `<div class="detail-alt">${esc(item.OriginalTitle)}</div>` : ''}
-          <div class="meta-row">${meta.join('')}</div>
-          <div class="detail-actions">
-            <button class="btn fav ${ud.IsFavorite ? 'active' : ''}" id="btn-fav">${ud.IsFavorite ? '★ 已收藏' : '☆ 收藏'}</button>
-            <button class="btn ${ud.Played ? 'active' : ''}" id="btn-played">${ud.Played ? '✓ 已看' : '标记已看'}</button>
+        <article class="detail-hero">
+          ${backdrops > 0 ? `<div class="detail-backdrop" style="background-image:url('${bd(0, 1600)}')"></div>` : ''}
+          <div class="detail-hero-inner">
+            <div class="detail-poster">
+              <div class="placeholder"><span class="ph-icon">${icon('film', 'lg')}</span><span>暂无海报</span></div>
+              <img src="${imageURL(item.Id, 'Primary', 480)}" alt="" onerror="this.style.display='none'">
+            </div>
+            <div class="detail-info">
+              <div class="eyebrow">${icon('film', 'sm')} ${esc((res && res.code) || 'MOVIE')} · 影片详情</div>
+              <h1 class="detail-title">${esc(item.Name)}</h1>
+              ${item.OriginalTitle ? `<div class="detail-alt">${esc(item.OriginalTitle)}</div>` : ''}
+              <div class="meta-row">${meta.join('')}</div>
+              <div class="detail-actions">
+                <button class="btn fav ${ud.IsFavorite ? 'active' : ''}" id="btn-fav" type="button">${icon('heart', 'sm')}<span>${ud.IsFavorite ? '已收藏' : '收藏'}</span></button>
+                <button class="btn ${ud.Played ? 'active' : ''}" id="btn-played" type="button">${icon('checkCircle', 'sm')}<span>${ud.Played ? '已看' : '标记已看'}</span></button>
+                <button class="btn ghost" id="btn-collections" type="button">${icon('layers', 'sm')}<span>合集管理</span></button>
+                <button class="btn ghost" id="btn-resources" type="button">${icon('hardDrive', 'sm')}<span>资源清单</span></button>
+              </div>
+              <p class="detail-overview">${item.Overview ? esc(item.Overview) : '<span class="dim">暂无简介</span>'}</p>
+              ${(genres || tags) ? `<div class="chips">${genres}${tags}</div>` : ''}
+            </div>
           </div>
-          ${item.Overview ? `<p class="detail-overview">${esc(item.Overview)}</p>` : '<p class="detail-overview muted">暂无简介</p>'}
-          ${genres ? `<div class="chips">${genres}${tags}</div>` : (tags ? `<div class="chips">${tags}</div>` : '')}
-        </div>
-      </div>
-      ${people ? `<div class="section"><h2>演员与制作</h2><div class="chips">${people}</div></div>` : ''}
-      <div class="section">
-        <h2>版本与资源 <span class="count">${res && res.versions ? res.versions.length : 0} 个版本</span></h2>
-        <div class="panel">${versionsHtml}</div>
-      </div>
-      ${backdropHtml}
-      <div class="section">
-        <h2>所属合集</h2>
-        <div class="panel">
-          <div id="collections-box">${collectionsHtml}</div>
-          <div class="collection-create">
-            <input type="text" id="new-collection-name" placeholder="新建合集名称" style="width:200px">
-            <button class="btn" id="new-collection-btn">新建并加入</button>
+        </article>
+
+        ${people ? `
+        <section class="section">
+          <div class="section-head"><h2>${icon('users', 'sm')} 演员与制作 <span class="count">${(item.People || []).length} 人</span></h2></div>
+          <div class="person-grid">${people}</div>
+        </section>` : ''}
+
+        <section class="section" id="versions-section">
+          <div class="section-head">
+            <h2>${icon('hardDrive', 'sm')} 版本与资源 <span class="count">${res && res.versions ? res.versions.length : 0} 个版本</span></h2>
           </div>
-        </div>
+          <div class="panel">${versionsHtml}</div>
+        </section>
+
+        ${backdropHtml}
+
+        <section class="section">
+          <div class="section-head">
+            <h2>${icon('layers', 'sm')} 所属合集</h2>
+            <button class="btn small" id="btn-collections-2" type="button">${icon('edit', 'sm')}管理合集</button>
+          </div>
+          <div class="panel"><div class="collection-chips" id="detail-collections"></div></div>
+        </section>
       </div>`;
+
+    const summaryEl = document.getElementById('detail-collections');
+    function renderCollectionChips() {
+      if (!summaryEl) return;
+      if (!collections.length) { summaryEl.innerHTML = '<span class="dim">还没有合集</span>'; return; }
+      const current = collections.filter((c) => member.has(c.Id));
+      summaryEl.innerHTML = current.length
+        ? current.map((c) => `<a class="chip genre" href="#/collection/${encodeURIComponent(c.Id)}">${icon('layers', 'sm')}${esc(c.Name)}</a>`).join('')
+        : '<span class="dim">未加入任何合集</span>';
+    }
+    renderCollectionChips();
+
+    function openCollectionDrawer() {
+      openDrawer({
+        title: '合集管理',
+        sub: item.Name,
+        body: `
+          <p class="form-hint">勾选即加入合集，取消勾选即移出；移出合集不会删除影片。</p>
+          <div class="collection-list" id="collections-box">${collectionsHtml}</div>
+          <div class="collection-create">
+            <input type="text" id="new-collection-name" placeholder="新建合集名称" autocomplete="off">
+            <button class="btn primary" id="new-collection-btn" type="button">${icon('plus', 'sm')}新建并加入</button>
+          </div>`,
+        onMount: (root) => {
+          qa(root, '.col-cb').forEach((cb) => {
+            cb.addEventListener('change', async () => {
+              const cid = cb.dataset.cid;
+              try {
+                if (cb.checked) { await api(`/Collections/${cid}/Items?Ids=${item.Id}`, { method: 'POST' }); member.add(cid); }
+                else { await api(`/Collections/${cid}/Items?Ids=${item.Id}`, { method: 'DELETE' }); member.delete(cid); }
+                renderCollectionChips();
+                toast(cb.checked ? '已加入合集' : '已移出合集');
+              } catch (e) { cb.checked = !cb.checked; if (!e.handled) toast(e.message, true); }
+            });
+          });
+          const createBtn = document.getElementById('new-collection-btn');
+          if (createBtn) createBtn.addEventListener('click', async () => {
+            const input = document.getElementById('new-collection-name');
+            const name = input ? input.value.trim() : '';
+            if (!name) { toast('请输入合集名称', true); if (input?.focus) input.focus(); return; }
+            try {
+              const box = await api('/Collections?Name=' + encodeURIComponent(name), { method: 'POST' });
+              await api(`/Collections/${box.Id}/Items?Ids=${item.Id}`, { method: 'POST' });
+              toast('已创建合集并加入');
+              closeDrawer();
+              route();
+            } catch (e) { if (!e.handled) toast(e.message, true); }
+          });
+        },
+      });
+    }
+    const openBtn = document.getElementById('btn-collections');
+    const openBtn2 = document.getElementById('btn-collections-2');
+    if (openBtn) openBtn.addEventListener('click', openCollectionDrawer);
+    if (openBtn2) openBtn2.addEventListener('click', openCollectionDrawer);
+    const resBtn = document.getElementById('btn-resources');
+    if (resBtn) resBtn.addEventListener('click', () => {
+      const target = document.getElementById('versions-section');
+      if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
 
     const btnFav = document.getElementById('btn-fav');
     const btnPlayed = document.getElementById('btn-played');
     function updateState(data) {
       ud.IsFavorite = data.IsFavorite;
       ud.Played = data.Played;
-      btnFav.classList.toggle('active', ud.IsFavorite);
-      btnFav.textContent = ud.IsFavorite ? '★ 已收藏' : '☆ 收藏';
-      btnPlayed.classList.toggle('active', ud.Played);
-      btnPlayed.textContent = ud.Played ? '✓ 已看' : '标记已看';
+      if (btnFav) {
+        if (btnFav.classList) btnFav.classList.toggle('active', !!ud.IsFavorite);
+        btnFav.innerHTML = `${icon('heart', 'sm')}<span>${ud.IsFavorite ? '已收藏' : '收藏'}</span>`;
+      }
+      if (btnPlayed) {
+        if (btnPlayed.classList) btnPlayed.classList.toggle('active', !!ud.Played);
+        btnPlayed.innerHTML = `${icon('checkCircle', 'sm')}<span>${ud.Played ? '已看' : '标记已看'}</span>`;
+      }
     }
-    btnFav.addEventListener('user-data', ({ detail }) => {
-      if (String(detail.ItemId) === String(item.Id)) updateState(detail);
-    });
-    btnFav.addEventListener('click', async () => {
-      try {
-        const method = ud.IsFavorite ? 'DELETE' : 'POST';
-        const data = await api(`/Users/${uid()}/FavoriteItems/${item.Id}`, { method });
-        updateState(data);
-        toast(ud.IsFavorite ? '已收藏' : '已取消收藏');
-      } catch (e) { if (!e.handled) toast(e.message, true); }
-    });
-    btnPlayed.addEventListener('click', async () => {
+    if (btnFav) {
+      btnFav.addEventListener('user-data', ({ detail }) => {
+        if (String(detail.ItemId) === String(item.Id)) updateState(detail);
+      });
+      btnFav.addEventListener('click', async () => {
+        try {
+          const method = ud.IsFavorite ? 'DELETE' : 'POST';
+          const data = await api(`/Users/${uid()}/FavoriteItems/${item.Id}`, { method });
+          updateState(data);
+          toast(ud.IsFavorite ? '已收藏' : '已取消收藏');
+        } catch (e) { if (!e.handled) toast(e.message, true); }
+      });
+    }
+    if (btnPlayed) btnPlayed.addEventListener('click', async () => {
       try {
         const method = ud.Played ? 'DELETE' : 'POST';
         const data = await api(`/Users/${uid()}/PlayedItems/${item.Id}`, { method });
         updateState(data);
         toast(ud.Played ? '已标记为已看' : '已取消已看');
-      } catch (e) { if (!e.handled) toast(e.message, true); }
-    });
-    viewEl().querySelectorAll('.col-cb').forEach((cb) => {
-      cb.addEventListener('change', async () => {
-        const cid = cb.dataset.cid;
-        try {
-          if (cb.checked) await api(`/Collections/${cid}/Items?Ids=${item.Id}`, { method: 'POST' });
-          else await api(`/Collections/${cid}/Items?Ids=${item.Id}`, { method: 'DELETE' });
-          toast(cb.checked ? '已加入合集' : '已移出合集');
-        } catch (e) { cb.checked = !cb.checked; if (!e.handled) toast(e.message, true); }
-      });
-    });
-    document.getElementById('new-collection-btn').addEventListener('click', async () => {
-      const name = document.getElementById('new-collection-name').value.trim();
-      if (!name) { toast('请输入合集名称', true); return; }
-      try {
-        const box = await api('/Collections?Name=' + encodeURIComponent(name), { method: 'POST' });
-        await api(`/Collections/${box.Id}/Items?Ids=${item.Id}`, { method: 'POST' });
-        toast('已创建合集并加入');
-        route();
       } catch (e) { if (!e.handled) toast(e.message, true); }
     });
   }
@@ -1276,6 +1433,7 @@
     if (gridObserver) { gridObserver.disconnect(); gridObserver = null; }
     closeMobileSidebar();
     closeUserMenu();
+    closeDrawer();
     const { path, params } = parseHash();
     if (!state.token) { renderLogin(''); return; }
     renderHeader();
@@ -1340,7 +1498,13 @@
         if (menu && menu.classList && menu.classList.contains('open') && !(menu.contains && menu.contains(e.target))) menu.classList.remove('open');
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') { closeUserMenu(); closeMobileSidebar(); }
+        if (e.key === 'Escape') {
+          const modalRoot = document.getElementById('modal-root');
+          if (modalRoot && modalRoot.innerHTML && modalRoot.innerHTML.trim()) { closeModal(null); return; }
+          const drawerRoot = document.getElementById('drawer-root');
+          if (drawerRoot && drawerRoot.innerHTML && drawerRoot.innerHTML.trim()) { closeDrawer(); return; }
+          closeUserMenu(); closeMobileSidebar();
+        }
         if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const t = e.target;
           const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
