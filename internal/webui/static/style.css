@@ -705,7 +705,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 .movie-row {
   position: relative;
   display: grid;
-  grid-template-columns: 48px 1fr auto;
+  grid-template-columns: auto 48px minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 10px 14px;
@@ -1329,7 +1329,7 @@ td .btn + .btn { margin-left: 5px; }
   .detail-poster { width: 150px; }
   .detail-title { text-shadow: 0 2px 18px rgba(0, 0, 0, .7); }
   .detail-backdrop { opacity: .38; }
-  .movie-row { grid-template-columns: 44px 1fr; }
+  .movie-row { grid-template-columns: auto 44px minmax(0, 1fr); gap: 10px; padding: 8px 10px; }
   .movie-row-actions { display: none; }
 }
 @media (max-width: 640px) {

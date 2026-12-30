@@ -368,7 +368,7 @@
     });
   }
 
-  /* ---------------- shared movie card ---------------- */
+  /* ---------------- shared movie card / list row ---------------- */
   function movieBadges(ud) {
     const badges = [];
     if (ud.IsFavorite) badges.push('<span class="badge">收藏</span>');
@@ -376,95 +376,347 @@
     return badges.join('');
   }
 
+  function viewMode() {
+    try { return localStorage.getItem('embynext_view') === 'list' ? 'list' : 'grid'; } catch (e) { return 'grid'; }
+  }
+
   function movieCard(item, extraHtml) {
     const ud = item.UserData || {};
     const sub = [];
     if (item.ProductionYear) sub.push(`<span>${item.ProductionYear}</span>`);
-    if (item.RunTimeTicks) sub.push(`<span>${esc(fmtRuntime(item.RunTimeTicks))}</span>`);
+    if (item.CommunityRating) sub.push(`<span class="card-rating">${icon('star', 'sm')}${Number(item.CommunityRating).toFixed(1)}</span>`);
+    else if (item.RunTimeTicks) sub.push(`<span>${esc(fmtRuntime(item.RunTimeTicks))}</span>`);
     return `
       <div class="card" data-movie-id="${esc(item.Id)}">
-        <a href="#/item/${encodeURIComponent(item.Id)}" style="display:block;color:inherit">
+        <button type="button" class="select-box" aria-label="选择影片" aria-checked="false">${icon('check', 'sm')}</button>
+        <a class="card-link" href="#/item/${encodeURIComponent(item.Id)}">
           <div class="poster">
-            <div class="placeholder"><span class="ph-icon">🎬</span><span>无海报</span></div>
-            <img loading="lazy" src="${imageURL(item.Id, 'Primary', 320)}" alt="" onerror="this.style.display='none'">
+            <div class="placeholder"><span class="ph-icon">${icon('film', 'lg')}</span><span>暂无海报</span></div>
+            <img loading="lazy" decoding="async" src="${imageURL(item.Id, 'Primary', 320)}" alt="" onerror="this.style.display='none'">
             <div class="badges">${movieBadges(ud)}</div>
           </div>
           <div class="card-meta">
             <div class="card-title">${esc(item.Name)}</div>
-            <div class="card-sub">${sub.join('')}</div>
+            <div class="card-sub">${sub.join('<span class="sep">·</span>')}</div>
           </div>
         </a>
         ${extraHtml || ''}
       </div>`;
   }
 
+  function movieRow(item) {
+    const ud = item.UserData || {};
+    const meta = [];
+    if (item.ProductionYear) meta.push(`<span>${item.ProductionYear}</span>`);
+    if (item.RunTimeTicks) meta.push(`<span>${esc(fmtRuntime(item.RunTimeTicks))}</span>`);
+    if (item.CommunityRating) meta.push(`<span class="card-rating">${icon('star', 'sm')}${Number(item.CommunityRating).toFixed(1)}</span>`);
+    const genres = (item.Genres || []).slice(0, 3).map((g) => `<span class="chip">${esc(g)}</span>`).join('');
+    return `
+      <div class="movie-row" data-movie-id="${esc(item.Id)}">
+        <button type="button" class="select-box" aria-label="选择影片" aria-checked="false">${icon('check', 'sm')}</button>
+        <a class="movie-row-thumb" href="#/item/${encodeURIComponent(item.Id)}" tabindex="-1" aria-hidden="true">
+          <span class="ph-icon">${icon('film', 'sm')}</span>
+          <img loading="lazy" decoding="async" src="${imageURL(item.Id, 'Primary', 120)}" alt="" onerror="this.style.display='none'">
+        </a>
+        <div class="movie-row-main">
+          <a class="movie-row-title" href="#/item/${encodeURIComponent(item.Id)}">${esc(item.Name)}</a>
+          <div class="movie-row-sub">
+            ${meta.join('<span class="sep">·</span>')}
+            ${genres}
+            <span class="badges">${movieBadges(ud)}</span>
+          </div>
+        </div>
+        <div class="movie-row-actions">
+          <button type="button" class="btn ghost icon small fav ${ud.IsFavorite ? 'active' : ''}" data-row-action="fav" data-id="${esc(item.Id)}" data-tip="${ud.IsFavorite ? '取消收藏' : '收藏'}" aria-label="${ud.IsFavorite ? '取消收藏' : '收藏'}">${icon('heart', 'sm')}</button>
+          <button type="button" class="btn ghost icon small ${ud.Played ? 'active' : ''}" data-row-action="played" data-id="${esc(item.Id)}" data-tip="${ud.Played ? '取消已看' : '标记已看'}" aria-label="${ud.Played ? '取消已看' : '标记已看'}">${icon('checkCircle', 'sm')}</button>
+        </div>
+      </div>`;
+  }
+
   /* ---------------- home ---------------- */
   async function renderHome(seq) {
-    const views = await api(`/Users/${uid()}/Views`);
+    const [views, latest] = await Promise.all([
+      api(`/Users/${uid()}/Views`),
+      api(`/Users/${uid()}/Items/Latest?Limit=18`).catch(() => []),
+    ]);
     if (seq !== renderSeq) return;
     const items = views.Items || [];
-    const latest = await api(`/Users/${uid()}/Items/Latest?Limit=18`).catch(() => []);
-    if (seq !== renderSeq) return;
+    const libraries = items.filter((v) => v.CollectionType !== 'boxsets');
+    const boxsets = items.find((v) => v.CollectionType === 'boxsets');
+    const movieTotal = libraries.reduce((sum, v) => sum + (Number(v.RecursiveItemCount) || 0), 0);
+    const boxCount = boxsets ? (Number(boxsets.ChildCount) || Number(boxsets.RecursiveItemCount) || 0) : 0;
+    const firstLib = libraries[0];
+    const heroAction = firstLib
+      ? `<a class="btn primary" href="#/library/${encodeURIComponent(firstLib.Id)}?name=${encodeURIComponent(firstLib.Name)}">${icon('play', 'sm')}开始浏览</a>`
+      : `<a class="btn primary" href="#/collections">${icon('layers', 'sm')}查看合集</a>`;
     let html = `
-      <h1 class="page-title">欢迎，${esc(state.user ? state.user.Name : '')}</h1>
-      <p class="page-sub">EmbyNext · 独立索引浏览服务</p>
-      <div class="view-cards">
-        ${items.map((v) => `
-          <a class="view-card" href="${v.CollectionType === 'boxsets' ? '#/collections' : `#/library/${encodeURIComponent(v.Id)}?name=${encodeURIComponent(v.Name)}`}">
-            <span class="vc-icon">${v.CollectionType === 'boxsets' ? '📚' : '🎞️'}</span>
-            <span class="vc-name">${esc(v.Name)}</span>
-            <span class="vc-meta">${v.CollectionType === 'boxsets' ? fmtNum(v.ChildCount) + ' 个合集' : fmtNum(v.RecursiveItemCount) + ' 部影片'}</span>
-          </a>`).join('')}
+      <div class="page">
+        <section class="home-hero">
+          <div class="eyebrow">${icon('film', 'sm')} EmbyNext · 影视媒体索引</div>
+          <h1>欢迎回来，${esc(state.user ? state.user.Name : '')}</h1>
+          <p>统一管理你的 STRM 影片库。版本、资源与 CD 分段清晰归档，收藏与已看状态跨端同步。</p>
+          <div class="home-hero-stats">
+            <span class="hero-stat"><strong>${fmtNum(movieTotal)}</strong> 部影片</span>
+            <span class="hero-stat"><strong>${fmtNum(libraries.length)}</strong> 个媒体库</span>
+            <span class="hero-stat"><strong>${fmtNum(boxCount)}</strong> 个合集</span>
+          </div>
+          <div class="home-hero-actions">
+            ${heroAction}
+            <a class="btn ghost" href="#/favorites">${icon('heart', 'sm')}我的收藏</a>
+            <a class="btn ghost" href="#/watched">${icon('checkCircle', 'sm')}已看记录</a>
+          </div>
+        </section>
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">媒体库</h1>
+            <p class="page-sub">选择媒体库或合集，进入海报墙浏览</p>
+          </div>
+        </div>
+        <div class="view-cards">
+          ${items.map((v) => {
+            const isBox = v.CollectionType === 'boxsets';
+            const href = isBox ? '#/collections' : `#/library/${encodeURIComponent(v.Id)}?name=${encodeURIComponent(v.Name)}`;
+            const meta = isBox ? `${fmtNum(v.ChildCount)} 个合集` : `${fmtNum(v.RecursiveItemCount)} 部影片`;
+            return `
+            <a class="view-card" href="${href}">
+              <span class="vc-top"><span class="vc-icon">${icon(isBox ? 'layers' : 'film')}</span><span class="vc-arrow">${icon('arrowRight', 'sm')}</span></span>
+              <span class="vc-name">${esc(v.Name)}</span>
+              <span class="vc-meta">${meta}</span>
+            </a>`;
+          }).join('')}
+        </div>
+        ${latest && latest.length ? `
+        <div class="section">
+          <div class="section-head">
+            <h2>${icon('clock', 'sm')} 最近入库</h2>
+            ${firstLib ? `<a class="head-link" href="#/library/${encodeURIComponent(firstLib.Id)}?name=${encodeURIComponent(firstLib.Name)}">查看全部 ${icon('arrowRight', 'sm')}</a>` : ''}
+          </div>
+          <div class="grid">${latest.map((it) => movieCard(it)).join('')}</div>
+        </div>` : ''}
       </div>`;
-    if (latest && latest.length) {
-      html += `<div class="section"><h2>最近入库</h2><div class="grid">${latest.map((it) => movieCard(it)).join('')}</div></div>`;
-    }
     viewEl().innerHTML = html;
   }
 
   /* ---------------- movie grid with infinite scroll ---------------- */
+  function skeletonCards(n) {
+    let html = '';
+    for (let i = 0; i < n; i++) html += '<div class="sk-card"><div class="sk-poster"></div><div class="sk-line"></div><div class="sk-line short"></div></div>';
+    return html;
+  }
+
   async function renderGrid(seq, cfg) {
-    // cfg: {title, sub, parentId, search, filters, sortBy, order, showControls}
+    // cfg: {title, sub, parentId, search, filters, showControls, showFilterChips}
+    const baseFilters = cfg.filters || '';
     const ls = {
-      parentId: cfg.parentId || '', search: cfg.search || '', filters: cfg.filters || '',
-      sortBy: cfg.sortBy || 'SortName', order: cfg.order || 'Ascending',
+      parentId: cfg.parentId || '', search: cfg.search || '', filters: baseFilters,
+      sortBy: 'SortName', order: 'Ascending',
       start: 0, limit: 60, total: null, loaded: 0, done: false, loading: false,
     };
+    const showControls = cfg.showControls !== false;
+    const showFilterChips = !!cfg.showFilterChips && !baseFilters;
+    let mode = viewMode();
+    const itemsById = new Map();
+    const selected = new Set();
+    let selectMode = false;
+    let bulkBusy = false;
+
+    const filtersHtml = showFilterChips ? `
+      <div class="chip-tabs" id="grid-filters" role="tablist" aria-label="筛选">
+        ${[['', '全部'], ['IsFavorite', '收藏'], ['IsPlayed', '已看'], ['IsUnplayed', '未看']].map(([val, label]) =>
+          `<button type="button" class="chip-tab ${ls.filters === val ? 'active' : ''}" data-filter="${val}" role="tab" aria-selected="${ls.filters === val}">${label}</button>`).join('')}
+      </div>` : '';
+
     viewEl().innerHTML = `
-      <h1 class="page-title">${esc(cfg.title)}</h1>
-      <p class="page-sub" id="grid-sub">${esc(cfg.sub || '')}</p>
-      ${cfg.showControls ? `
-      <div class="toolbar">
-        <input type="search" id="grid-q" placeholder="在当前列表内搜索" value="${esc(ls.search)}" style="width:240px">
-        <select id="grid-sort">
-          <option value="SortName">按标题</option>
-          <option value="DateCreated">按入库时间</option>
-          <option value="ProductionYear">按年份</option>
-          <option value="CommunityRating">按评分</option>
-          <option value="Runtime">按时长</option>
-        </select>
-        <select id="grid-order">
-          <option value="Ascending">升序</option>
-          <option value="Descending">降序</option>
-        </select>
-        <button class="btn" id="grid-apply">应用</button>
-        <span class="spacer"></span>
-        <span class="muted" id="grid-status"></span>
-      </div>` : `<div class="muted" id="grid-status" style="margin-bottom:12px"></div>`}
-      <div class="grid" id="grid"></div>
-      <div class="empty" id="grid-empty" style="display:none"><div class="big">🎬</div><div>没有找到影片</div></div>
-      <div class="load-more" id="grid-sentinel"></div>`;
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">${esc(cfg.title)}</h1>
+            <p class="page-sub" id="grid-sub">${esc(cfg.sub || '')}</p>
+          </div>
+        </div>
+        ${showControls ? `
+        <div class="filter-bar" role="toolbar" aria-label="筛选与排序">
+          <div class="search-field">${icon('search', 'sm')}<input type="search" id="grid-q" placeholder="在当前列表中搜索" value="${esc(ls.search)}" autocomplete="off" aria-label="搜索当前列表"></div>
+          ${filtersHtml}
+          <div class="filter-select-wrap"><label for="grid-sort">排序</label>
+            <select id="grid-sort" aria-label="排序字段">
+              <option value="SortName">标题</option>
+              <option value="DateCreated">入库时间</option>
+              <option value="ProductionYear">年份</option>
+              <option value="CommunityRating">评分</option>
+              <option value="Runtime">时长</option>
+            </select>
+          </div>
+          <div class="filter-select-wrap"><label for="grid-order">顺序</label>
+            <select id="grid-order" aria-label="排序方向">
+              <option value="Ascending">升序</option>
+              <option value="Descending">降序</option>
+            </select>
+          </div>
+          <button class="btn" id="grid-apply" type="button">${icon('filter', 'sm')}应用</button>
+          <span class="spacer"></span>
+          <div class="view-switch" role="group" aria-label="视图切换">
+            <button type="button" class="btn icon small ${mode === 'grid' ? 'active' : ''}" id="view-grid" data-view="grid" data-tip="海报墙" aria-label="海报墙视图">${icon('grid', 'sm')}</button>
+            <button type="button" class="btn icon small ${mode === 'list' ? 'active' : ''}" id="view-list" data-view="list" data-tip="列表" aria-label="列表视图">${icon('list', 'sm')}</button>
+          </div>
+          <button class="btn small" id="batch-toggle" type="button" aria-pressed="false" data-tip="批量选择">${icon('checkCircle', 'sm')}<span>批量选择</span></button>
+          <span class="result-meta" id="grid-status"></span>
+        </div>` : `
+        <div class="filter-bar" role="toolbar" aria-label="列表信息">
+          <span class="spacer"></span>
+          <div class="view-switch" role="group" aria-label="视图切换">
+            <button type="button" class="btn icon small ${mode === 'grid' ? 'active' : ''}" id="view-grid" data-view="grid" data-tip="海报墙" aria-label="海报墙视图">${icon('grid', 'sm')}</button>
+            <button type="button" class="btn icon small ${mode === 'list' ? 'active' : ''}" id="view-list" data-view="list" data-tip="列表" aria-label="列表视图">${icon('list', 'sm')}</button>
+          </div>
+          <span class="result-meta" id="grid-status"></span>
+        </div>`}
+        <div class="${mode === 'list' ? 'movie-list' : 'grid'}" id="grid"></div>
+        <div class="grid-skeleton" id="grid-skeleton">${skeletonCards(12)}</div>
+        <div class="empty" id="grid-empty" style="display:none">
+          <div class="big">${icon('film', 'lg')}</div>
+          <div class="empty-title">没有找到影片</div>
+          <div class="empty-desc">${ls.search ? '换个关键词试试，或调整筛选条件。' : '当前列表为空，调整筛选或稍后再试。'}</div>
+        </div>
+        <div class="load-more" id="grid-sentinel"></div>
+        <div class="bulk-bar" id="bulk-bar" role="region" aria-label="批量操作">
+          <span class="bulk-count"><span class="num" id="bulk-num">0</span> 已选择</span>
+          <button class="btn small" type="button" data-bulk="fav-add">${icon('heart', 'sm')}收藏</button>
+          <button class="btn small" type="button" data-bulk="fav-remove">取消收藏</button>
+          <button class="btn small" type="button" data-bulk="played-add">${icon('checkCircle', 'sm')}标记已看</button>
+          <button class="btn small" type="button" data-bulk="played-remove">取消已看</button>
+          <button class="btn ghost small" type="button" data-bulk="clear">取消选择</button>
+        </div>
+      </div>`;
 
     const gridEl = document.getElementById('grid');
     const statusEl = document.getElementById('grid-status');
     const sentinel = document.getElementById('grid-sentinel');
     const emptyEl = document.getElementById('grid-empty');
+    const skelEl = document.getElementById('grid-skeleton');
+    const bulkBar = document.getElementById('bulk-bar');
+    const bulkNum = document.getElementById('bulk-num');
+    const batchBtn = document.getElementById('batch-toggle');
 
     function updateStatus() {
-      if (ls.total == null) { statusEl.innerHTML = '<span class="spinner"></span>加载中…'; return; }
+      if (ls.total == null) { statusEl.textContent = '加载中…'; return; }
       if (ls.total === 0) { statusEl.textContent = '共 0 部'; return; }
       if (ls.done) statusEl.textContent = `已全部加载 ${ls.loaded} / ${ls.total} 部`;
       else statusEl.textContent = `已加载 ${ls.loaded} / ${ls.total} 部，继续下滑加载更多`;
+    }
+
+    function cardEl(id) {
+      try { return typeof gridEl.querySelector === 'function' ? gridEl.querySelector(`[data-movie-id="${id}"]`) : null; } catch (e) { return null; }
+    }
+
+    function syncBulkBar() {
+      const n = selected.size;
+      if (bulkNum) bulkNum.textContent = String(n);
+      if (bulkBar && bulkBar.classList) bulkBar.classList.toggle('show', n > 0);
+    }
+
+    function syncCard(id) {
+      const el = cardEl(id);
+      if (!el || !el.classList) return;
+      const on = selected.has(id);
+      el.classList.toggle('selected', on);
+      const box = el.querySelector ? el.querySelector('.select-box') : null;
+      if (box && box.setAttribute) box.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+
+    function clearSelection() {
+      for (const id of selected) syncCard(id);
+      selected.clear();
+      syncBulkBar();
+    }
+
+    function setSelectMode(on) {
+      selectMode = !!on;
+      if (gridEl.classList) gridEl.classList.toggle('select-mode', selectMode);
+      if (batchBtn) {
+        if (batchBtn.classList) batchBtn.classList.toggle('active', selectMode);
+        if (batchBtn.setAttribute) batchBtn.setAttribute('aria-pressed', selectMode ? 'true' : 'false');
+        const label = batchBtn.querySelector ? batchBtn.querySelector('span') : null;
+        if (label) label.textContent = selectMode ? '完成选择' : '批量选择';
+      }
+      if (!selectMode) clearSelection();
+    }
+
+    function toggleSelect(id) {
+      if (!id) return;
+      if (selected.has(id)) selected.delete(id); else selected.add(id);
+      syncCard(id);
+      syncBulkBar();
+    }
+
+    function syncItemDOM(id) {
+      const it = itemsById.get(String(id));
+      const el = cardEl(id);
+      if (!it || !el) return;
+      const ud = it.UserData || {};
+      const badges = el.querySelector ? el.querySelector('.badges') : null;
+      if (badges) badges.innerHTML = movieBadges(ud);
+      qa(el, '[data-row-action="fav"]').forEach((btn) => {
+        btn.classList?.toggle('active', !!ud.IsFavorite);
+        btn.dataset.tip = ud.IsFavorite ? '取消收藏' : '收藏';
+        btn.setAttribute?.('aria-label', ud.IsFavorite ? '取消收藏' : '收藏');
+      });
+      qa(el, '[data-row-action="played"]').forEach((btn) => {
+        btn.classList?.toggle('active', !!ud.Played);
+        btn.dataset.tip = ud.Played ? '取消已看' : '标记已看';
+        btn.setAttribute?.('aria-label', ud.Played ? '取消已看' : '标记已看');
+      });
+    }
+
+    async function rowAction(id, action) {
+      const it = itemsById.get(String(id));
+      if (!it) return;
+      const ud = it.UserData || {};
+      const isFav = action === 'fav';
+      const cur = isFav ? !!ud.IsFavorite : !!ud.Played;
+      const path = isFav ? `/Users/${uid()}/FavoriteItems/${id}` : `/Users/${uid()}/PlayedItems/${id}`;
+      try {
+        const data = await api(path, { method: cur ? 'DELETE' : 'POST' });
+        it.UserData = Object.assign({}, ud, data);
+        syncItemDOM(id);
+        if (ls.filters) reload();
+        else toast(isFav ? (data.IsFavorite ? '已收藏' : '已取消收藏') : (data.Played ? '已标记为已看' : '已取消已看'));
+      } catch (e) { if (!e.handled) toast(e.message, true); }
+    }
+
+    async function applyBulk(action) {
+      if (bulkBusy || selected.size === 0) return;
+      if (action === 'clear') { clearSelection(); return; }
+      const ids = Array.from(selected);
+      const config = {
+        'fav-add': { path: (id) => `/Users/${uid()}/FavoriteItems/${id}`, method: 'POST' },
+        'fav-remove': { path: (id) => `/Users/${uid()}/FavoriteItems/${id}`, method: 'DELETE' },
+        'played-add': { path: (id) => `/Users/${uid()}/PlayedItems/${id}`, method: 'POST' },
+        'played-remove': { path: (id) => `/Users/${uid()}/PlayedItems/${id}`, method: 'DELETE' },
+      }[action];
+      if (!config) return;
+      bulkBusy = true;
+      qa(bulkBar, '[data-bulk]').forEach((b) => { b.disabled = true; });
+      let ok = 0; let failed = 0;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < ids.length) {
+          const id = ids[cursor++];
+          try {
+            const data = await api(config.path(id), { method: config.method });
+            const it = itemsById.get(String(id));
+            if (it) it.UserData = Object.assign({}, it.UserData, data);
+            syncItemDOM(id);
+            ok++;
+          } catch (e) { failed++; }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+      bulkBusy = false;
+      qa(bulkBar, '[data-bulk]').forEach((b) => { b.disabled = false; });
+      if (failed) toast(`已完成 ${ok} 项，失败 ${failed} 项`, true);
+      else toast(`已更新 ${ok} 部影片`);
+      if (ls.filters) { clearSelection(); reload(); }
+      else { clearSelection(); }
     }
 
     async function loadMore() {
@@ -485,14 +737,16 @@
         if (ls.filters) q.set('Filters', ls.filters);
         const res = await api(`/Users/${uid()}/Items?${q.toString()}`, { signal: request.signal });
         if (seq !== renderSeq || request.signal.aborted) return;
+        if (skelEl) skelEl.style.display = 'none';
         ls.total = res.TotalRecordCount;
         const items = res.Items || [];
+        for (const it of items) itemsById.set(String(it.Id), it);
         if (items.length === 0) ls.done = true;
-        gridEl.insertAdjacentHTML('beforeend', items.map((it) => movieCard(it)).join(''));
+        gridEl.insertAdjacentHTML('beforeend', items.map((it) => mode === 'list' ? movieRow(it) : movieCard(it)).join(''));
         ls.loaded += items.length;
         ls.start += items.length;
         if (ls.start >= ls.total || items.length < ls.limit) ls.done = true;
-        emptyEl.style.display = ls.total === 0 ? 'block' : 'none';
+        if (emptyEl) emptyEl.style.display = ls.total === 0 ? 'block' : 'none';
         updateStatus();
         if (!ls.done) {
           // Trigger next page if the sentinel is already visible.
@@ -501,6 +755,7 @@
         }
       } catch (err) {
         if (seq !== renderSeq || request.signal.aborted) return;
+        if (skelEl) skelEl.style.display = 'none';
         if (!err.handled) toast(err.message || '加载失败', true);
         statusEl.textContent = '加载失败';
       } finally {
@@ -511,10 +766,25 @@
       }
     }
 
+    function renderLoaded() {
+      const items = Array.from(itemsById.values());
+      if (gridEl.classList) gridEl.className = mode === 'list' ? 'movie-list' : 'grid';
+      gridEl.innerHTML = items.map((it) => mode === 'list' ? movieRow(it) : movieCard(it)).join('');
+      for (const id of selected) syncCard(id);
+      const vg = document.getElementById('view-grid');
+      const vl = document.getElementById('view-list');
+      if (vg && vg.classList) vg.classList.toggle('active', mode === 'grid');
+      if (vl && vl.classList) vl.classList.toggle('active', mode === 'list');
+    }
+
     function reload() {
       gridRequest?.abort();
+      setSelectMode(false);
       ls.start = 0; ls.total = null; ls.loaded = 0; ls.done = false; ls.loading = false;
-      gridEl.innerHTML = ''; emptyEl.style.display = 'none';
+      itemsById.clear();
+      gridEl.innerHTML = '';
+      if (emptyEl) emptyEl.style.display = 'none';
+      if (skelEl) skelEl.style.display = '';
       loadMore();
     }
 
@@ -531,18 +801,65 @@
       });
     }
 
-    if (cfg.showControls) {
-      document.getElementById('grid-sort').value = ls.sortBy;
-      document.getElementById('grid-order').value = ls.order;
+    gridEl.addEventListener('click', (e) => {
+      const closest = (t, sel) => (t && typeof t.closest === 'function') ? t.closest(sel) : null;
+      const actionBtn = closest(e.target, '[data-row-action]');
+      if (actionBtn) {
+        e.preventDefault();
+        rowAction(actionBtn.dataset.id, actionBtn.dataset.rowAction);
+        return;
+      }
+      if (!selectMode) return;
+      const card = closest(e.target, '.card, .movie-row');
+      if (!card) return;
+      if (closest(e.target, 'a')) e.preventDefault();
+      e.stopPropagation();
+      toggleSelect(card.dataset.movieId);
+    });
+
+    if (showControls) {
+      const sortEl = document.getElementById('grid-sort');
+      const orderEl = document.getElementById('grid-order');
+      if (sortEl) sortEl.value = ls.sortBy;
+      if (orderEl) orderEl.value = ls.order;
       const apply = () => {
-        ls.search = document.getElementById('grid-q').value.trim();
-        ls.sortBy = document.getElementById('grid-sort').value;
-        ls.order = document.getElementById('grid-order').value;
+        const qEl = document.getElementById('grid-q');
+        ls.search = qEl ? qEl.value.trim() : '';
+        ls.sortBy = sortEl ? sortEl.value : ls.sortBy;
+        ls.order = orderEl ? orderEl.value : ls.order;
         reload();
       };
-      document.getElementById('grid-apply').addEventListener('click', apply);
-      document.getElementById('grid-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
+      const applyBtn = document.getElementById('grid-apply');
+      if (applyBtn) applyBtn.addEventListener('click', apply);
+      const qEl = document.getElementById('grid-q');
+      if (qEl) qEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
+      if (sortEl) sortEl.addEventListener('change', apply);
+      if (orderEl) orderEl.addEventListener('change', apply);
+      qa(document.getElementById('grid-filters'), '[data-filter]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          ls.filters = tab.dataset.filter || '';
+          qa(document.getElementById('grid-filters'), '[data-filter]').forEach((t) => {
+            const on = (t.dataset.filter || '') === ls.filters;
+            t.classList?.toggle('active', on);
+            t.setAttribute?.('aria-selected', on ? 'true' : 'false');
+          });
+          reload();
+        });
+      });
+      const batch = document.getElementById('batch-toggle');
+      if (batch) batch.addEventListener('click', () => setSelectMode(!selectMode));
+      qa(bulkBar, '[data-bulk]').forEach((btn) => btn.addEventListener('click', () => applyBulk(btn.dataset.bulk)));
     }
+    const vg = document.getElementById('view-grid');
+    const vl = document.getElementById('view-list');
+    const switchView = (next) => {
+      if (mode === next) return;
+      mode = next;
+      try { localStorage.setItem('embynext_view', mode); } catch (e) {}
+      renderLoaded();
+    };
+    if (vg) vg.addEventListener('click', () => switchView('grid'));
+    if (vl) vl.addEventListener('click', () => switchView('list'));
 
     if (gridObserver) gridObserver.disconnect();
     gridObserver = new IntersectionObserver((entries) => {
@@ -969,14 +1286,14 @@
       } else if (path.startsWith('/library/')) {
         const id = decodeURIComponent(path.slice('/library/'.length));
         const name = params.get('name') || '媒体库';
-        await renderGrid(seq, { title: name, sub: '按标题、入库时间或年份排序与筛选', parentId: id, showControls: true });
+        await renderGrid(seq, { title: name, sub: '按标题、入库时间、年份与评分排序，支持筛选与批量管理', parentId: id, showControls: true, showFilterChips: true });
       } else if (path === '/search') {
         const q = params.get('q') || '';
-        await renderGrid(seq, { title: `搜索：${q}`, sub: '跨全部媒体库搜索标题、番号、演员与标签', search: q, showControls: true });
+        await renderGrid(seq, { title: `搜索：${q}`, sub: '跨全部媒体库搜索标题、番号、演员与标签', search: q, showControls: true, showFilterChips: true });
       } else if (path === '/favorites') {
-        await renderGrid(seq, { title: '收藏', sub: '当前账号收藏的影片', filters: 'IsFavorite', showControls: false });
+        await renderGrid(seq, { title: '收藏', sub: '当前账号收藏的影片 · 支持搜索、排序与批量管理', filters: 'IsFavorite', showControls: true });
       } else if (path === '/watched') {
-        await renderGrid(seq, { title: '已看', sub: '当前账号标记为已看的影片', filters: 'IsPlayed', showControls: false });
+        await renderGrid(seq, { title: '已看', sub: '当前账号标记为已看的影片 · 支持搜索、排序与批量管理', filters: 'IsPlayed', showControls: true });
       } else if (path.startsWith('/item/')) {
         const id = decodeURIComponent(path.slice('/item/'.length));
         await renderDetail(seq, id);
