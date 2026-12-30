@@ -273,6 +273,18 @@ func (c *Cache) evictIfNeeded() {
 	_ = removed
 }
 
+// SetLimit updates the disk budget at runtime and evicts LRU renditions when
+// the new limit is exceeded.
+func (c *Cache) SetLimit(maxBytes int64) {
+	if maxBytes <= 0 {
+		return
+	}
+	c.mu.Lock()
+	c.maxBytes = maxBytes
+	c.mu.Unlock()
+	c.evictIfNeeded()
+}
+
 // Stats returns current cache usage for admin diagnostics.
 func (c *Cache) Stats() (files int, bytes int64, limit int64) {
 	_ = filepath.WalkDir(c.dir, func(path string, d fs.DirEntry, err error) error {
@@ -283,8 +295,9 @@ func (c *Cache) Stats() (files int, bytes int64, limit int64) {
 	})
 	c.mu.Lock()
 	bytes = c.size
+	limit = c.maxBytes
 	c.mu.Unlock()
-	return files, bytes, c.maxBytes
+	return files, bytes, limit
 }
 
 // Clear removes all cached renditions.

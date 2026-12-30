@@ -71,3 +71,21 @@ func TestCacheRestartBeforeStats(t *testing.T) {
 		t.Fatalf("reduced restart budget ignored: %d files %d bytes", n, size)
 	}
 }
+
+func TestCacheSetLimitUpdatesBudget(t *testing.T) {
+	c, err := New(t.TempDir(), 1<<20, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, limit := c.Stats(); limit != 1<<20 {
+		t.Fatalf("initial limit = %d", limit)
+	}
+	c.SetLimit(2 << 20)
+	if _, _, limit := c.Stats(); limit != 2<<20 {
+		t.Fatalf("limit after SetLimit = %d", limit)
+	}
+	c.SetLimit(0) // non-positive values are ignored
+	if _, _, limit := c.Stats(); limit != 2<<20 {
+		t.Fatalf("limit after invalid SetLimit = %d", limit)
+	}
+}

@@ -128,6 +128,11 @@ func runServe(args []string) int {
 	}
 	defer db.Close()
 
+	scanOnStart := os.Getenv("EMBYNEXT_SCAN_ON_START") == "1"
+	if v, err := db.Setting(context.Background(), "scan_on_start"); err == nil && v != "" {
+		scanOnStart = v == "1"
+	}
+
 	imgCache, err := images.New(cfg.CacheDir+"/images", cfg.ImageCacheBytes, cfg.ImageMaxDimension)
 	if err != nil {
 		log.Error("image cache init failed", "error", err)
@@ -158,7 +163,7 @@ func runServe(args []string) int {
 	}()
 
 	log.Info("emby-next listening", "addr", cfg.Addr, "version", version, "serverId", srv.ServerID(), "data", cfg.DataDir, "libraries", len(cfg.Libraries))
-	if os.Getenv("EMBYNEXT_SCAN_ON_START") == "1" {
+	if scanOnStart {
 		sc.StartScanAll(context.Background(), func(results []scanner.ScanResult, err error) {
 			if err != nil {
 				log.Error("startup scan failed", "error", err)

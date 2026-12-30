@@ -697,7 +697,7 @@ func (s *Server) handleGenres(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.effectiveUser(w, r); !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"Items": []map[string]any{}, "TotalRecordCount": 0})
+	s.serveGenres(w, r)
 }
 
 // GET /Shows/NextUp (movies-only index: empty valid structure)

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/knifezred/emby-next/internal/config"
@@ -22,16 +23,17 @@ import (
 
 // Server wires HTTP handlers to the store, scanner and image cache.
 type Server struct {
-	cfg      config.Config
-	db       *store.DB
-	sc       *scanner.Scanner
-	img      *images.Cache
-	log      *slog.Logger
-	serverID string
-	started  time.Time
-	mux      *http.ServeMux
-	hub      *wsHub
-	web      http.Handler
+	cfg        config.Config
+	db         *store.DB
+	sc         *scanner.Scanner
+	img        *images.Cache
+	log        *slog.Logger
+	serverID   string
+	started    time.Time
+	mux        *http.ServeMux
+	hub        *wsHub
+	web        http.Handler
+	serverName atomic.Value // string runtime override for ServerName
 }
 
 // New creates a Server with all routes registered.
@@ -54,6 +56,8 @@ func New(cfg config.Config, db *store.DB, sc *scanner.Scanner, img *images.Cache
 		mux:      http.NewServeMux(),
 		hub:      newWSHub(log),
 	}
+	s.serverName.Store(cfg.ServerName)
+	s.applyStoredRuntimeSettings(context.Background())
 	s.web = http.NotFoundHandler()
 	s.registerRoutes()
 	return s, nil

@@ -13,7 +13,7 @@ func (s *Server) handleSystemInfoPublic(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"Id":                     s.serverID,
 		"ServerId":               s.serverID,
-		"ServerName":             s.cfg.ServerName,
+		"ServerName":             s.displayServerName(),
 		"Version":                embyCompatVersion,
 		"VersionNumber":          embyCompatVersion,
 		"ServerVersion":          embyCompatVersion,
@@ -38,7 +38,7 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"Id":                        s.serverID,
 		"ServerId":                  s.serverID,
-		"ServerName":                s.cfg.ServerName,
+		"ServerName":                s.displayServerName(),
 		"Version":                   embyCompatVersion,
 		"VersionNumber":             embyCompatVersion,
 		"ServerVersion":             embyCompatVersion,
@@ -77,7 +77,7 @@ func (s *Server) handleBrandingConfiguration(w http.ResponseWriter, r *http.Requ
 		"LoginDisclaimer":         "",
 		"CustomCss":               "",
 		"SplashscreenEnabled":     false,
-		"ServerName":              s.cfg.ServerName,
+		"ServerName":              s.displayServerName(),
 		"SupportsSplashscreen":    false,
 		"SupportsCustomCss":       false,
 		"SupportsLoginDisclaimer": false,
@@ -90,7 +90,7 @@ func (s *Server) handleSystemConfiguration(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ServerName":                         s.cfg.ServerName,
+		"ServerName":                         s.displayServerName(),
 		"EnableUPnP":                         false,
 		"EnableCaseSensitiveItemIds":         false,
 		"PreferredMetadataLanguage":          "zh",
