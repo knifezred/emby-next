@@ -1177,53 +1177,84 @@
   }
 
   /* ---------------- collections ---------------- */
+  async function askCreateCollection() {
+    const name = await openModal({
+      title: '新建合集',
+      desc: '为影片分组整理合集，之后可随时添加或移出成员。',
+      input: { label: '合集名称', placeholder: '例如：系列精选', requiredMessage: '请输入合集名称' },
+      confirmText: '创建合集',
+    });
+    if (!name) return;
+    try {
+      await api('/Collections?Name=' + encodeURIComponent(name), { method: 'POST' });
+      toast('合集已创建');
+      route();
+    } catch (e) { if (!e.handled) toast(e.message, true); }
+  }
+
   async function renderCollections(seq) {
     const data = await api('/Collections?Limit=200');
     if (seq !== renderSeq) return;
     const items = data.Items || [];
     viewEl().innerHTML = `
-      <h1 class="page-title">合集</h1>
-      <p class="page-sub">共 ${items.length} 个合集，可创建、重命名、删除及管理成员</p>
-      <div class="inline-form">
-        <input type="text" id="col-new-name" placeholder="新合集名称" style="width:240px">
-        <button class="btn primary" id="col-create">创建合集</button>
-      </div>
-      ${items.length === 0 ? '<div class="empty"><div class="big">📚</div><div>还没有合集</div></div>' : `
-      <div class="table-wrap"><table>
-        <thead><tr><th>名称</th><th>成员数</th><th>创建时间</th><th>操作</th></tr></thead>
-        <tbody>
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">合集</h1>
+            <p class="page-sub">共 ${items.length} 个合集 · 可创建、重命名、删除及管理成员</p>
+          </div>
+          <button class="btn primary" id="col-create" type="button">${icon('plus', 'sm')}新建合集</button>
+        </div>
+        ${items.length === 0 ? `
+        <div class="empty block">
+          <div class="big">${icon('layers', 'lg')}</div>
+          <div class="empty-title">还没有合集</div>
+          <div class="empty-desc">创建合集，把相关影片整理到一起。</div>
+          <button class="btn primary" id="col-create-empty" type="button">${icon('plus', 'sm')}新建合集</button>
+        </div>` : `
+        <div class="story-list">
           ${items.map((c) => `
-            <tr>
-              <td><a href="#/collection/${encodeURIComponent(c.Id)}">${esc(c.Name)}</a></td>
-              <td>${c.ChildCount || 0}</td>
-              <td>${esc(fmtTime(c.DateCreated))}</td>
-              <td>
-                <a class="btn small" href="#/collection/${encodeURIComponent(c.Id)}">打开</a>
-                <button class="btn small col-rename" data-id="${esc(c.Id)}" data-name="${esc(c.Name)}">重命名</button>
-                <button class="btn small danger col-delete" data-id="${esc(c.Id)}" data-name="${esc(c.Name)}">删除</button>
-              </td>
-            </tr>`).join('')}
-        </tbody>
-      </table></div>`}`;
-    document.getElementById('col-create').addEventListener('click', async () => {
-      const name = document.getElementById('col-new-name').value.trim();
-      if (!name) { toast('请输入合集名称', true); return; }
+          <div class="collection-row">
+            <a class="collection-row-main" href="#/collection/${encodeURIComponent(c.Id)}">
+              <span class="collection-row-icon">${icon('layers')}</span>
+              <span class="grow">
+                <span class="collection-row-name">${esc(c.Name)}</span>
+                <span class="collection-row-meta">${c.ChildCount || 0} 部影片 · 创建于 ${esc(fmtTime(c.DateCreated))}</span>
+              </span>
+            </a>
+            <div class="collection-row-actions">
+              <a class="btn small ghost" href="#/collection/${encodeURIComponent(c.Id)}">打开</a>
+              <button class="btn ghost icon small col-rename" type="button" data-id="${esc(c.Id)}" data-name="${esc(c.Name)}" data-tip="重命名" aria-label="重命名">${icon('edit', 'sm')}</button>
+              <button class="btn ghost icon small danger col-delete" type="button" data-id="${esc(c.Id)}" data-name="${esc(c.Name)}" data-tip="删除" aria-label="删除">${icon('trash', 'sm')}</button>
+            </div>
+          </div>`).join('')}
+        </div>`}
+      </div>`;
+
+    const createBtn = document.getElementById('col-create');
+    if (createBtn) createBtn.addEventListener('click', askCreateCollection);
+    const createEmpty = document.getElementById('col-create-empty');
+    if (createEmpty) createEmpty.addEventListener('click', askCreateCollection);
+    qa(viewEl(), '.col-rename').forEach((b) => b.addEventListener('click', async () => {
+      const name = await openModal({
+        title: '重命名合集',
+        input: { label: '合集名称', value: b.dataset.name, requiredMessage: '请输入合集名称' },
+        confirmText: '保存',
+      });
+      if (!name) return;
       try {
-        await api('/Collections?Name=' + encodeURIComponent(name), { method: 'POST' });
-        toast('合集已创建');
-        route();
-      } catch (e) { if (!e.handled) toast(e.message, true); }
-    });
-    viewEl().querySelectorAll('.col-rename').forEach((b) => b.addEventListener('click', async () => {
-      const name = prompt('新的合集名称', b.dataset.name);
-      if (!name || !name.trim()) return;
-      try {
-        await api(`/Collections/${b.dataset.id}?Name=` + encodeURIComponent(name.trim()), { method: 'POST' });
+        await api(`/Collections/${b.dataset.id}?Name=` + encodeURIComponent(name), { method: 'POST' });
         toast('已重命名'); route();
       } catch (e) { if (!e.handled) toast(e.message, true); }
     }));
-    viewEl().querySelectorAll('.col-delete').forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm(`确定删除合集「${b.dataset.name}」？合集内的影片不会被删除。`)) return;
+    qa(viewEl(), '.col-delete').forEach((b) => b.addEventListener('click', async () => {
+      const ok = await openModal({
+        title: '删除合集',
+        desc: `确定删除合集「${b.dataset.name}」？合集内的影片不会被删除。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
       try {
         await api(`/Collections/${b.dataset.id}`, { method: 'DELETE' });
         toast('合集已删除'); route();
@@ -1238,52 +1269,85 @@
     ]);
     if (seq !== renderSeq) return;
     const items = members.Items || [];
+    const created = col.DateCreated ? ` · 创建于 ${esc(fmtTime(col.DateCreated))}` : '';
     viewEl().innerHTML = `
-      <a class="btn small" href="#/collections" style="margin-bottom:14px;display:inline-block">← 合集列表</a>
-      <h1 class="page-title">${esc(col.Name)}</h1>
-      <p class="page-sub">${items.length} 部影片</p>
-      <div class="inline-form">
-        <input type="search" id="col-add-q" placeholder="搜索影片标题 / 番号以添加" style="width:280px">
-        <button class="btn primary" id="col-add-search">搜索添加</button>
-        <button class="btn danger" id="col-del-btn">删除该合集</button>
-      </div>
-      <div id="col-add-results" style="margin-bottom:16px"></div>
-      ${items.length === 0 ? '<div class="empty"><div class="big">🎬</div><div>合集里还没有影片</div></div>' : `
-      <div class="grid">
-        ${items.map((it) => movieCard(it, `<button class="btn small danger col-remove" data-mid="${esc(it.Id)}" style="margin-top:6px;width:100%">移出合集</button>`)).join('')}
-      </div>`}`;
+      <div class="page">
+        <div class="page-head" style="margin-bottom:14px">
+          <a class="btn ghost small" href="#/collections">${icon('arrowLeft', 'sm')}合集列表</a>
+        </div>
+        <section class="collection-hero">
+          <span class="hero-icon">${icon('layers', 'lg')}</span>
+          <div class="hero-copy">
+            <h1>${esc(col.Name)}</h1>
+            <p>${items.length} 部影片${created}</p>
+          </div>
+          <button class="btn danger small" id="col-del-btn" type="button">${icon('trash', 'sm')}删除合集</button>
+        </section>
+        <div class="filter-bar" role="toolbar" aria-label="添加影片">
+          <div class="search-field">${icon('search', 'sm')}<input type="search" id="col-add-q" placeholder="搜索影片标题 / 番号以添加" autocomplete="off" aria-label="搜索要添加的影片"></div>
+          <button class="btn primary" id="col-add-search" type="button">${icon('plus', 'sm')}搜索添加</button>
+          <span class="spacer"></span>
+          <span class="result-meta">${items.length} 部影片</span>
+        </div>
+        <div class="col-add-results" id="col-add-results"></div>
+        ${items.length === 0 ? `
+        <div class="empty block">
+          <div class="big">${icon('film', 'lg')}</div>
+          <div class="empty-title">合集里还没有影片</div>
+          <div class="empty-desc">在上方搜索影片并加入这个合集。</div>
+        </div>` : `
+        <div class="grid">
+          ${items.map((it) => movieCard(it, `<button class="btn small danger col-remove" type="button" data-mid="${esc(it.Id)}" style="margin-top:8px;width:100%">${icon('x', 'sm')}移出合集</button>`)).join('')}
+        </div>`}
+      </div>`;
 
-    document.getElementById('col-del-btn').addEventListener('click', async () => {
-      if (!confirm(`确定删除合集「${col.Name}」？影片本身不会被删除。`)) return;
+    const delBtn = document.getElementById('col-del-btn');
+    if (delBtn) delBtn.addEventListener('click', async () => {
+      const ok = await openModal({
+        title: '删除合集',
+        desc: `确定删除合集「${col.Name}」？影片本身不会被删除。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
       try { await api(`/Collections/${cid}`, { method: 'DELETE' }); toast('合集已删除'); location.hash = '#/collections'; } catch (e) { if (!e.handled) toast(e.message, true); }
     });
-    viewEl().querySelectorAll('.col-remove').forEach((b) => b.addEventListener('click', async () => {
+    qa(viewEl(), '.col-remove').forEach((b) => b.addEventListener('click', async () => {
       try {
         await api(`/Collections/${cid}/Items?Ids=${b.dataset.mid}`, { method: 'DELETE' });
         toast('已移出合集'); route();
       } catch (e) { if (!e.handled) toast(e.message, true); }
     }));
     const searchAdd = async () => {
-      const q = document.getElementById('col-add-q').value.trim();
+      const qEl = document.getElementById('col-add-q');
+      const q = qEl ? qEl.value.trim() : '';
       if (!q) return;
       const results = document.getElementById('col-add-results');
-      results.innerHTML = '<span class="spinner"></span>搜索中…';
+      results.innerHTML = '<div class="result-list"><div class="result-row"><span class="spinner"></span><span class="muted">搜索中…</span></div></div>';
       try {
         const res = await api(`/Users/${uid()}/Items?SearchTerm=${encodeURIComponent(q)}&Recursive=true&IncludeItemTypes=Movie&Limit=12`);
         const list = res.Items || [];
-        if (!list.length) { results.innerHTML = '<div class="muted">没有匹配的影片</div>'; return; }
-        results.innerHTML = `<div class="table-wrap"><table><tbody>${list.map((it) => `
-          <tr><td>${esc(it.Name)}</td><td>${it.ProductionYear || ''}</td><td><button class="btn small primary col-add-one" data-mid="${esc(it.Id)}">加入合集</button></td></tr>`).join('')}</tbody></table></div>`;
-        results.querySelectorAll('.col-add-one').forEach((b) => b.addEventListener('click', async () => {
+        if (!list.length) { results.innerHTML = '<div class="result-list"><div class="result-row"><span class="dim">没有匹配的影片</span></div></div>'; return; }
+        results.innerHTML = `<div class="result-list">${list.map((it) => `
+          <div class="result-row">
+            <div class="result-row-main">
+              <div class="result-row-title">${esc(it.Name)}</div>
+              <div class="result-row-sub">${[it.ProductionYear, it.RunTimeTicks ? fmtRuntime(it.RunTimeTicks) : ''].filter(Boolean).map(esc).join(' · ')}</div>
+            </div>
+            <button class="btn small primary col-add-one" type="button" data-mid="${esc(it.Id)}">${icon('plus', 'sm')}加入合集</button>
+          </div>`).join('')}</div>`;
+        qa(results, '.col-add-one').forEach((b) => b.addEventListener('click', async () => {
           try {
             await api(`/Collections/${cid}/Items?Ids=${b.dataset.mid}`, { method: 'POST' });
             toast('已加入合集'); route();
           } catch (e) { if (!e.handled) toast(e.message, true); }
         }));
-      } catch (e) { results.innerHTML = `<div class="muted">搜索失败：${esc(e.message)}</div>`; }
+      } catch (e) { results.innerHTML = `<div class="result-list"><div class="result-row"><span class="muted">搜索失败：${esc(e.message)}</span></div></div>`; }
     };
-    document.getElementById('col-add-search').addEventListener('click', searchAdd);
-    document.getElementById('col-add-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchAdd(); });
+    const searchBtn = document.getElementById('col-add-search');
+    if (searchBtn) searchBtn.addEventListener('click', searchAdd);
+    const qEl = document.getElementById('col-add-q');
+    if (qEl) qEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') searchAdd(); });
   }
 
   /* ---------------- admin ---------------- */
