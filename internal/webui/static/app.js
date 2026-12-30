@@ -311,7 +311,9 @@
     if (side) side.style.display = '';
 
     const hash = location.hash || '#/';
-    const isActive = (p) => (p === '#/' ? hash === '#/' || hash === '' || hash === '#' : hash === p || hash.startsWith(p + '/') || hash.startsWith(p + '?'));
+    const isActive = (p) => (p === '#/'
+      ? hash === '#/' || hash === '' || hash === '#'
+      : hash === p || hash.startsWith(p + '/') || hash.startsWith(p + '?') || (p === '#/collections' && hash.startsWith('#/collection/')));
     const activeCls = (p) => isActive(p) ? 'active' : '';
     const admin = state.user && state.user.Policy && state.user.Policy.IsAdministrator;
     const serverName = (state.server && state.server.ServerName) || 'EmbyNext';
@@ -438,8 +440,8 @@
         });
         saveSession(auth);
         renderHeader();
-        if (!location.hash || location.hash === '#/login' || location.hash === '#/') route();
-        else location.hash = '#/';
+        if (location.hash === '#/login') location.hash = '#/';
+        else route();
       } catch (err) {
         errEl.textContent = err.message || '登录失败';
         if (submit) { submit.disabled = false; submit.classList?.remove('loading'); submit.textContent = '登录'; }
@@ -1351,9 +1353,10 @@
   }
 
   /* ---------------- admin ---------------- */
+  let adminTab = 'overview';
   async function renderAdmin(seq) {
     if (!state.user || !state.user.Policy || !state.user.Policy.IsAdministrator) {
-      viewEl().innerHTML = `<div class="empty"><div class="big">🔒</div><div>需要管理员权限</div></div>`;
+      viewEl().innerHTML = `<div class="page"><div class="empty block"><div class="big">${icon('shield', 'lg')}</div><div class="empty-title">需要管理员权限</div><div class="empty-desc">请使用管理员账号登录后访问管理控制台。</div></div></div>`;
       return;
     }
     const [status, users, anomalies, misses] = await Promise.all([
@@ -1365,115 +1368,198 @@
     if (seq !== renderSeq) return;
     const s = status.stats || {};
     const mem = status.memory || {};
-    const stats = [
-      ['影片', fmtNum(s.movies), '部'],
-      ['版本', fmtNum(s.versions), '个'],
-      ['资源', fmtNum(s.resources), '份'],
-      ['STRM 文件', fmtNum(s.files), '个'],
-      ['CD 分段资源', fmtNum(s.segmentedResources), '份'],
-      ['分段异常', fmtNum(s.segmentedAnomalies), '项待核对'],
-      ['缺海报', fmtNum(s.missingPoster), '部'],
-      ['缺 NFO', fmtNum(s.missingNfo), '部'],
-      ['图片缓存', fmtBytes(status.cacheBytes), `${status.cacheFiles} 文件 / 上限 ${fmtBytes(status.cacheLimitBytes)}`],
-      ['内存占用', fmtBytes(mem.allocBytes), `堆 ${fmtBytes(mem.heapInuseBytes)} · 软限制 ${fmtBytes(mem.memLimitBytes)}`],
-      ['协程', fmtNum(status.goroutines), `WebSocket ${status.wsConnections}`],
-      ['兼容缺失记录', fmtNum(status.compatMisses), '条'],
-    ];
     const running = !!status.scannerRunning;
+    const tiles = [
+      { label: '影片', value: fmtNum(s.movies), hint: '部已索引', accent: true },
+      { label: '版本', value: fmtNum(s.versions), hint: '个版本记录' },
+      { label: '资源', value: fmtNum(s.resources), hint: '份可播放资源' },
+      { label: 'STRM 文件', value: fmtNum(s.files), hint: '个索引文件' },
+      { label: 'CD 分段资源', value: fmtNum(s.segmentedResources), hint: '份分段资源' },
+      { label: '分段异常', value: fmtNum(s.segmentedAnomalies), hint: '项待核对', warn: Number(s.segmentedAnomalies) > 0 },
+      { label: '缺海报', value: fmtNum(s.missingPoster), hint: '部影片' },
+      { label: '缺 NFO', value: fmtNum(s.missingNfo), hint: '部影片' },
+      { label: '图片缓存', value: fmtBytes(status.cacheBytes), hint: `${status.cacheFiles} 文件 / 上限 ${fmtBytes(status.cacheLimitBytes)}` },
+      { label: '内存占用', value: fmtBytes(mem.allocBytes), hint: `堆 ${fmtBytes(mem.heapInuseBytes)} · 软限制 ${fmtBytes(mem.memLimitBytes)}` },
+      { label: '协程', value: fmtNum(status.goroutines), hint: `WebSocket ${status.wsConnections}` },
+      { label: '兼容缺失', value: fmtNum(status.compatMisses), hint: '条客户端请求记录' },
+    ];
+    const kv = [
+      ['扫描状态', running ? '扫描进行中' : '空闲'],
+      ['运行时长', `${fmtNum(Math.floor((status.uptimeSeconds || 0) / 60))} 分钟`],
+      ['服务版本', status.version || '-'],
+      ['WebSocket 连接', fmtNum(status.wsConnections)],
+      ['图片缓存', `${status.cacheFiles} 文件 · ${fmtBytes(status.cacheBytes)}`],
+      ['内存分配', fmtBytes(mem.allocBytes)],
+      ['堆占用', fmtBytes(mem.heapInuseBytes)],
+      ['内存软限制', fmtBytes(mem.memLimitBytes)],
+      ['服务时间', fmtTime(status.time)],
+      ['服务器 ID', status.serverId || '-'],
+    ];
+
     viewEl().innerHTML = `
-      <h1 class="page-title">管理</h1>
-      <p class="page-sub">服务 ID <span class="mono">${esc(status.serverId)}</span> · 版本 ${esc(status.version)} · 运行 ${Math.floor(status.uptimeSeconds / 60)} 分钟 · ${esc(fmtTime(status.time))}</p>
-      <div class="admin-actions">
-        <button class="btn primary" id="scan-btn" ${running ? 'disabled' : ''}>${running ? '<span class="spinner"></span>扫描中…' : '扫描媒体库'}</button>
-        <button class="btn" id="refresh-btn">刷新</button>
-        <button class="btn" id="cache-clear-btn">清空图片缓存</button>
-        <span class="muted">${running ? '扫描进行中，页面将自动刷新状态' : '当前没有扫描任务'}</span>
-      </div>
-      <div class="stat-grid">${stats.map(([label, value, hint]) => `<div class="stat"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="hint">${esc(hint)}</div></div>`).join('')}</div>
-
-      <div class="section"><h2>媒体库</h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th>名称</th><th>路径</th><th>类型</th><th>影片数</th><th>状态</th></tr></thead>
-          <tbody>${(status.libraries || []).map((l) => `<tr>
-            <td>${esc(l.name)}</td><td class="wrap mono">${esc(l.path)}</td><td>${esc(l.type)}</td><td>${fmtNum(l.movies)}</td>
-            <td><span class="status-dot ${l.exists ? 'ok' : 'bad'}"></span>${l.exists ? '在线' : '不可达（已保留索引）'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">未配置媒体库</td></tr>'}</tbody>
-        </table></div>
-      </div>
-
-      <div class="section"><h2>最近扫描</h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th>#</th><th>媒体库</th><th>状态</th><th>开始</th><th>耗时/结束</th><th>新增</th><th>更新</th><th>移除</th><th>目录(总/跳过)</th><th>文件</th><th>异常</th><th>说明</th></tr></thead>
-          <tbody>${(status.scanRuns || []).map((r) => `<tr>
-            <td>${r.id}</td><td>${esc(r.libraryName)}</td>
-            <td><span class="status-dot ${r.status === 'completed' ? 'ok' : (r.status === 'aborted' ? 'warn' : 'bad')}"></span>${esc(r.status)}</td>
-            <td>${esc(fmtTime(r.startedAt))}</td><td>${esc(fmtTime(r.finishedAt))}</td>
-            <td>${r.moviesAdded}</td><td>${r.moviesUpdated}</td><td>${r.moviesRemoved}</td>
-            <td>${r.dirsSeen} / ${r.dirsSkipped}</td><td>${r.filesSeen}</td><td>${r.segmentedAnomalies}</td><td class="wrap">${esc(r.errorText)}</td></tr>`).join('') || '<tr><td colspan="12" class="muted">暂无扫描记录</td></tr>'}</tbody>
-        </table></div>
-      </div>
-
-      <div class="section"><h2>分段待核对 <span class="count">${anomalies.length} 项</span></h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th>影片</th><th>番号</th><th>版本</th><th>资源</th><th>状态</th><th>原因</th><th>文件数</th></tr></thead>
-          <tbody>${anomalies.map((a) => `<tr>
-            <td><a href="#/item/${encodeURIComponent(a.movieId)}">${esc(a.title)}</a></td><td class="mono">${esc(a.code)}</td><td>${esc(a.version)}</td>
-            <td class="mono">${esc(a.label)}</td><td><span class="badge warn">${esc(a.status)}</span></td><td>${esc(a.reason)}</td><td>${a.files}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">没有异常</td></tr>'}</tbody>
-        </table></div>
-      </div>
-
-      <div class="section"><h2>账号</h2>
-        <div class="inline-form">
-          <input type="text" id="nu-name" placeholder="用户名" style="width:140px">
-          <input type="password" id="nu-pass" placeholder="密码" style="width:140px">
-          <label class="muted"><input type="checkbox" id="nu-admin"> 管理员</label>
-          <button class="btn primary" id="nu-create">新增账号</button>
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1 class="page-title">管理控制台</h1>
+            <p class="page-sub">服务 ID <span class="mono">${esc(status.serverId)}</span> · 版本 ${esc(status.version)} · 运行 ${Math.floor((status.uptimeSeconds || 0) / 60)} 分钟</p>
+          </div>
+          <div class="row">
+            <button class="btn primary ${running ? 'loading' : ''}" id="scan-btn" type="button" ${running ? 'disabled' : ''}>${running ? '<span class="spinner"></span>扫描中…' : `${icon('refresh', 'sm')}扫描媒体库`}</button>
+            <button class="btn" id="refresh-btn" type="button">${icon('activity', 'sm')}刷新</button>
+            <button class="btn" id="cache-clear-btn" type="button">${icon('image', 'sm')}清空图片缓存</button>
+          </div>
         </div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>ID</th><th>用户名</th><th>管理员</th><th>创建时间</th><th>最近登录</th><th>操作</th></tr></thead>
-          <tbody>${users.map((u) => `<tr>
-            <td>${u.id}</td><td>${esc(u.name)}</td><td>${u.isAdmin ? '是' : '否'}</td><td>${esc(fmtTime(u.createdAt))}</td><td>${esc(fmtTime(u.lastLoginAt))}</td>
-            <td><button class="btn small usr-pass" data-id="${u.id}" data-name="${esc(u.name)}">重置密码</button>
-            <button class="btn small danger usr-del" data-id="${u.id}" data-name="${esc(u.name)}">删除</button></td></tr>`).join('')}</tbody>
-        </table></div>
-      </div>
 
-      <div class="section"><h2>兼容性缺失记录 <span class="count">最近 ${misses.length} 条</span></h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th>时间</th><th>方法</th><th>路径模板</th><th>状态码</th><th>客户端</th><th>版本</th><th>查询参数</th></tr></thead>
-          <tbody>${misses.map((m) => `<tr><td>${esc(fmtTime(m.createdAt))}</td><td>${esc(m.method)}</td><td class="wrap mono">${esc(m.pathTemplate)}</td>
-            <td><span class="status-dot ${m.status === 501 ? 'warn' : 'bad'}"></span>${m.status}</td><td>${esc(m.client || '-')}</td><td>${esc(m.appVersion || '-')}</td><td class="wrap">${esc(m.queryKeys || '-')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">暂无记录</td></tr>'}</tbody>
-        </table></div>
+        <div class="tabs" role="tablist" aria-label="管理分区">
+          <button class="tab ${adminTab === 'overview' ? 'active' : ''}" type="button" role="tab" data-tab="overview">${icon('activity', 'sm')}概览</button>
+          <button class="tab ${adminTab === 'libraries' ? 'active' : ''}" type="button" role="tab" data-tab="libraries">${icon('hardDrive', 'sm')}媒体库与扫描</button>
+          <button class="tab ${adminTab === 'issues' ? 'active' : ''}" type="button" role="tab" data-tab="issues">${icon('alert', 'sm')}异常与兼容<span class="tab-badge">${anomalies.length + misses.length}</span></button>
+          <button class="tab ${adminTab === 'users' ? 'active' : ''}" type="button" role="tab" data-tab="users">${icon('users', 'sm')}账号<span class="tab-badge">${users.length}</span></button>
+        </div>
+
+        <div class="tab-panel ${adminTab === 'overview' ? 'active' : ''}" data-tab="overview" role="tabpanel">
+          ${running ? `<div class="filter-bar" style="margin-bottom:16px"><span class="spinner"></span><span class="muted">扫描进行中，页面将自动刷新状态</span></div>` : ''}
+          <div class="stat-grid">
+            ${tiles.map((t) => `
+              <div class="stat ${t.accent ? 'accent' : ''} ${t.warn ? 'warn' : ''}">
+                <div class="label">${esc(t.label)}</div>
+                <div class="value">${esc(t.value)}</div>
+                <div class="hint">${esc(t.hint)}</div>
+              </div>`).join('')}
+          </div>
+          <div class="panel">
+            <div class="section-head"><h2>${icon('activity', 'sm')} 运行状态</h2><span class="dim" style="font-size:12px">${esc(fmtTime(status.time))}</span></div>
+            <div class="kv-grid">
+              ${kv.map(([k, v]) => `<div class="kv"><div class="k">${esc(k)}</div><div class="v ${k === '服务器 ID' ? 'mono' : ''}">${esc(v)}</div></div>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel ${adminTab === 'libraries' ? 'active' : ''}" data-tab="libraries" role="tabpanel">
+          <div class="admin-section-title">${icon('folder', 'sm')} 媒体库</div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>名称</th><th>路径</th><th>类型</th><th>影片数</th><th>状态</th></tr></thead>
+              <tbody>${(status.libraries || []).map((l) => `<tr>
+                <td>${esc(l.name)}</td><td class="wrap mono">${esc(l.path)}</td><td>${esc(l.type)}</td><td>${fmtNum(l.movies)}</td>
+                <td><span class="status-dot ${l.exists ? 'ok' : 'bad'}"></span>${l.exists ? '在线' : '不可达（已保留索引）'}</td></tr>`).join('') || '<tr><td colspan="5" class="table-empty">未配置媒体库</td></tr>'}</tbody>
+            </table>
+          </div>
+          <div class="admin-section-title">${icon('refresh', 'sm')} 最近扫描</div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>媒体库</th><th>状态</th><th>开始</th><th>结束</th><th>新增</th><th>更新</th><th>移除</th><th>目录（总 / 跳过）</th><th>文件</th><th>异常</th><th>说明</th></tr></thead>
+              <tbody>${(status.scanRuns || []).map((r) => `<tr>
+                <td>${r.id}</td><td>${esc(r.libraryName)}</td>
+                <td><span class="status-dot ${r.status === 'completed' ? 'ok' : (r.status === 'aborted' ? 'warn' : 'bad')}"></span>${esc(r.status)}</td>
+                <td>${esc(fmtTime(r.startedAt))}</td><td>${esc(fmtTime(r.finishedAt))}</td>
+                <td>${r.moviesAdded}</td><td>${r.moviesUpdated}</td><td>${r.moviesRemoved}</td>
+                <td>${r.dirsSeen} / ${r.dirsSkipped}</td><td>${r.filesSeen}</td><td>${r.segmentedAnomalies}</td><td class="wrap">${esc(r.errorText || '—')}</td></tr>`).join('') || '<tr><td colspan="12" class="table-empty">暂无扫描记录</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="tab-panel ${adminTab === 'issues' ? 'active' : ''}" data-tab="issues" role="tabpanel">
+          <div class="admin-section-title">${icon('alert', 'sm')} 分段待核对 <span class="count">${anomalies.length} 项</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>影片</th><th>番号</th><th>版本</th><th>资源</th><th>状态</th><th>原因</th><th>文件数</th></tr></thead>
+              <tbody>${anomalies.map((a) => `<tr>
+                <td><a href="#/item/${encodeURIComponent(a.movieId)}">${esc(a.title)}</a></td><td class="mono">${esc(a.code)}</td><td>${esc(a.version)}</td>
+                <td class="mono">${esc(a.label)}</td><td><span class="badge warn">${esc(a.status)}</span></td><td>${esc(a.reason)}</td><td>${a.files}</td></tr>`).join('') || '<tr><td colspan="7" class="table-empty">没有异常</td></tr>'}</tbody>
+            </table>
+          </div>
+          <div class="admin-section-title">${icon('activity', 'sm')} 兼容性缺失记录 <span class="count">最近 ${misses.length} 条</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>时间</th><th>方法</th><th>路径模板</th><th>状态码</th><th>客户端</th><th>版本</th><th>查询参数</th></tr></thead>
+              <tbody>${misses.map((m) => `<tr><td>${esc(fmtTime(m.createdAt))}</td><td>${m.method}</td><td class="wrap mono">${esc(m.pathTemplate)}</td>
+                <td><span class="status-dot ${m.status === 501 ? 'warn' : 'bad'}"></span>${m.status}</td><td>${esc(m.client || '-')}</td><td>${esc(m.appVersion || '-')}</td><td class="wrap">${esc(m.queryKeys || '-')}</td></tr>`).join('') || '<tr><td colspan="7" class="table-empty">暂无记录</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="tab-panel ${adminTab === 'users' ? 'active' : ''}" data-tab="users" role="tabpanel">
+          <div class="panel" style="margin-bottom:14px">
+            <div class="section-head"><h2>${icon('users', 'sm')} 新增账号</h2></div>
+            <div class="inline-form" style="margin-bottom:0">
+              <input type="text" id="nu-name" placeholder="用户名" autocomplete="off" style="width:160px">
+              <input type="password" id="nu-pass" placeholder="密码" autocomplete="new-password" style="width:160px">
+              <label class="muted row" style="gap:6px;font-size:12.5px"><input type="checkbox" id="nu-admin"> 管理员</label>
+              <button class="btn primary" id="nu-create" type="button">${icon('plus', 'sm')}新增账号</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>ID</th><th>用户名</th><th>管理员</th><th>创建时间</th><th>最近登录</th><th>操作</th></tr></thead>
+              <tbody>${users.map((u) => `<tr>
+                <td>${u.id}</td><td>${esc(u.name)}</td><td>${u.isAdmin ? '<span class="badge accent">管理员</span>' : '<span class="badge plain">普通</span>'}</td><td>${esc(fmtTime(u.createdAt))}</td><td>${esc(fmtTime(u.lastLoginAt) || '—')}</td>
+                <td><button class="btn small usr-pass" type="button" data-id="${u.id}" data-name="${esc(u.name)}">${icon('edit', 'sm')}重置密码</button>
+                <button class="btn small danger usr-del" type="button" data-id="${u.id}" data-name="${esc(u.name)}">${icon('trash', 'sm')}删除</button></td></tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </div>
       </div>`;
 
-    document.getElementById('refresh-btn').addEventListener('click', () => route());
-    document.getElementById('scan-btn').addEventListener('click', async () => {
+    qa(viewEl(), '.tab[data-tab]').forEach((tab) => tab.addEventListener('click', () => {
+      adminTab = tab.dataset.tab || 'overview';
+      qa(viewEl(), '.tab[data-tab]').forEach((t) => t.classList?.toggle('active', t.dataset.tab === adminTab));
+      qa(viewEl(), '.tab-panel').forEach((p) => p.classList?.toggle('active', p.dataset.tab === adminTab));
+    }));
+
+    const refreshBtn = document.getElementById('refresh-btn');
+    if (refreshBtn) refreshBtn.addEventListener('click', () => route());
+    const scanBtn = document.getElementById('scan-btn');
+    if (scanBtn) scanBtn.addEventListener('click', async () => {
       try {
         await api('/EmbyNext/Admin/Scan', { method: 'POST' });
         toast('已开始扫描');
         setTimeout(() => route(), 600);
       } catch (e) { if (!e.handled) toast(e.message, true); }
     });
-    document.getElementById('cache-clear-btn').addEventListener('click', async () => {
+    const clearBtn = document.getElementById('cache-clear-btn');
+    if (clearBtn) clearBtn.addEventListener('click', async () => {
       try { await api('/EmbyNext/Admin/Cache/Clear', { method: 'POST' }); toast('图片缓存已清空'); route(); } catch (e) { if (!e.handled) toast(e.message, true); }
     });
-    document.getElementById('nu-create').addEventListener('click', async () => {
-      const name = document.getElementById('nu-name').value.trim();
-      const pass = document.getElementById('nu-pass').value;
-      const isAdmin = document.getElementById('nu-admin').checked;
+    const createUser = document.getElementById('nu-create');
+    if (createUser) createUser.addEventListener('click', async () => {
+      const nameEl = document.getElementById('nu-name');
+      const passEl = document.getElementById('nu-pass');
+      const adminEl = document.getElementById('nu-admin');
+      const name = nameEl ? nameEl.value.trim() : '';
+      const pass = passEl ? passEl.value : '';
+      const isAdmin = !!(adminEl && adminEl.checked);
       if (!name || !pass) { toast('请输入用户名和密码', true); return; }
       try {
         await api('/EmbyNext/Admin/Users', { method: 'POST', body: { Name: name, Password: pass, IsAdmin: isAdmin } });
         toast('账号已创建'); route();
       } catch (e) { if (!e.handled) toast(e.message, true); }
     });
-    viewEl().querySelectorAll('.usr-pass').forEach((b) => b.addEventListener('click', async () => {
-      const pass = prompt(`为 ${b.dataset.name} 设置新密码`);
+    qa(viewEl(), '.usr-pass').forEach((b) => b.addEventListener('click', async () => {
+      const pass = await openModal({
+        title: '重置密码',
+        desc: `为账号「${b.dataset.name}」设置新密码，保存后该账号所有旧会话将被注销。`,
+        input: { label: '新密码', type: 'password', placeholder: '输入新密码', requiredMessage: '请输入新密码' },
+        confirmText: '重置密码',
+      });
       if (!pass) return;
-      try { await api(`/EmbyNext/Admin/Users/${b.dataset.id}/Password`, { method: 'POST', body: { Password: pass } }); toast('密码已更新，已撤销其旧会话'); } catch (e) { if (!e.handled) toast(e.message, true); }
+      try {
+        await api(`/EmbyNext/Admin/Users/${b.dataset.id}/Password`, { method: 'POST', body: { Password: pass } });
+        toast('密码已更新，已撤销其旧会话');
+      } catch (e) { if (!e.handled) toast(e.message, true); }
     }));
-    viewEl().querySelectorAll('.usr-del').forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm(`确定删除用户「${b.dataset.name}」？`)) return;
-      try { await api(`/EmbyNext/Admin/Users/${b.dataset.id}`, { method: 'DELETE' }); toast('用户已删除'); route(); } catch (e) { if (!e.handled) toast(e.message, true); }
+    qa(viewEl(), '.usr-del').forEach((b) => b.addEventListener('click', async () => {
+      const ok = await openModal({
+        title: '删除用户',
+        desc: `确定删除用户「${b.dataset.name}」？其收藏与已看记录将一并移除。`,
+        confirmText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api(`/EmbyNext/Admin/Users/${b.dataset.id}`, { method: 'DELETE' });
+        toast('用户已删除'); route();
+      } catch (e) { if (!e.handled) toast(e.message, true); }
     }));
     if (running) setTimeout(() => { if (location.hash.startsWith('#/admin')) route(); }, 2500);
   }
@@ -1529,12 +1615,12 @@
       } else if (path === '/login') {
         renderLogin('');
       } else {
-        viewEl().innerHTML = `<div class="empty"><div class="big">🧭</div><div>页面不存在</div></div>`;
+        viewEl().innerHTML = `<div class="page"><div class="empty block"><div class="big">${icon('film', 'lg')}</div><div class="empty-title">页面不存在</div><div class="empty-desc">返回首页继续浏览媒体库。</div><a class="btn primary" href="#/">${icon('home', 'sm')}返回首页</a></div></div>`;
       }
     } catch (err) {
       if (err && err.handled) return;
       if (seq === renderSeq) {
-        viewEl().innerHTML = `<div class="empty"><div class="big">⚠️</div><div>${esc(err.message || '加载失败')}</div></div>`;
+        viewEl().innerHTML = `<div class="page"><div class="empty block"><div class="big">${icon('alert', 'lg')}</div><div class="empty-title">页面加载失败</div><div class="empty-desc">${esc(err.message || '请稍后重试')}</div><button class="btn" type="button" onclick="location.reload()">${icon('refresh', 'sm')}重新加载</button></div></div>`;
       }
     }
   }
