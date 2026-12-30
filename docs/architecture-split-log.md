@@ -62,3 +62,30 @@
 - 演员/标签目录仍缺后端枚举接口；详情页演员可跳到演员作品页。
 - 未执行 Docker 512 MiB 容器内存曲线与 Hills/VidHub 真机回归（本轮未改后端与索引逻辑）。
 - 批量选择仅作用于已加载到当前列表的影片，超大列表批量操作前需注意滚动加载范围（与旧版行为一致）。
+
+## 阶段 4：补全后端接口（2026-12-30）
+
+**新增 / 修改文件**
+- `internal/emby/admin_media.go`：Facets / Genres 聚合、Admin Resources 总表、Admin Files 列表与详情、Duplicates 三类重复检测。
+- `internal/emby/admin_metadata.go`：`GET /EmbyNext/Admin/Metadata/{id}`、`PATCH /EmbyNext/Items/{id}`、`POST /EmbyNext/Admin/Metadata/WriteNFO`、Admin People 列表/重命名/合并、Facets 重命名与删除。
+- `internal/emby/admin_system.go` + `storage_disk_unix.go` / `storage_disk_windows.go`：Storage、Settings（运行时生效并持久化）、Logs 尾部查询与跨平台磁盘容量采集。
+- `internal/scanner/nfo_write.go`：`RenderNFO` / `WriteNFOFile`（原子写入、保留已有 `movie.nfo` 文件名大小写）。
+- `internal/images/cache.go`：`SetLimit` 运行时调整缓存上限并触发 LRU 淘汰；`Stats` 加锁读取上限。
+- `internal/emby/server.go`、`system.go`、`routes.go`、`handlers_items.go`、`cmd/emby-next/main.go`：路由注册、服务名原子覆盖、启动扫描设置优先读取 DB、`/Genres` 接入真实聚合。
+- 测试：`internal/emby/admin_ext_test.go`（6 组管理接口测试）、`internal/scanner/nfo_write_test.go`（NFO 写回往返）。
+- 文档：`docs/backend-api.md`、README 扩展接口表。
+
+**完成内容**
+- 之前占位页面列出的全部后端接口均已实现：文件、重复文件、元数据读写与 NFO 写回、演员/标签维护、存储、设置、日志；另补 `/EmbyNext/Facets`、`/EmbyNext/Admin/Resources`、`/EmbyNext/Admin/Metadata/{id}`、`/EmbyNext/Admin/Facets/{Rename,Delete}` 与真实 `/Genres`。
+- 权限：所有 `/EmbyNext/Admin/*` 新接口均使用 `requireAdmin`；Facets/Genres 仅要求登录。**未改数据库 schema**。
+- 行为约束：元数据 PATCH 只更新数据库并保留演员外部 ID；WriteNFO 原子写回并默认异步重扫；只读媒体目录时 WriteNFO 返回 `WriteFailed` 且不留临时文件；标签/类型重命名与删除为数据库级操作。
+- 设置：服务名与缓存上限立即生效并持久化；`scanOnStart` 写入 DB，下次启动优先于环境变量。
+
+**验证**
+- 新增 Go 测试全部通过；`go build ./...`、`go vet ./...`。
+- 覆盖权限、校验错误、缺失资源 404、清空字段、合并去重、跨 Server 实例持久化、日志过滤与尾部截取、跨平台磁盘容量（Windows 测试实测；Linux 目标交叉编译 `GOOS=linux go build ./...` 通过）。
+
+**遗留**
+- 前端 6 个规划中页面与「存储与缓存」的磁盘容量展示尚未接入这些接口（当前仍为占位/旧文案）。
+- `WriteNFO` 覆盖式写入不保留未建模的 NFO 字段；批量重写 NFO 未提供（逐片调用）。
+- 标签/演员的数据库级修改不会自动同步磁盘 NFO，重扫被修改的 NFO 时可能回退，需通过 WriteNFO 落盘。

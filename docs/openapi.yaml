@@ -336,7 +336,7 @@ paths:
   /Genres:
     get:
       tags: [Items]
-      summary: 类型列表（当前返回合法空结构）
+      summary: 类型列表（真实聚合；Items 含 Name / Id / Type=Genre / ChildCount）
       responses:
         '200':
           description: 类型列表
@@ -741,6 +741,272 @@ paths:
       responses:
         '204': { description: 已清空 }
 
+  /EmbyNext/Facets:
+    get:
+      tags: [Extensions]
+      summary: 类型 / 标签 / 年份计数与演员分页（登录即可）
+      parameters:
+        - name: Q
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/startIndex'
+        - name: Limit
+          in: query
+          schema: { type: integer, default: 100, maximum: 500 }
+      responses:
+        '200':
+          description: facets 聚合结果
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /EmbyNext/Items/{itemId}:
+    parameters:
+      - $ref: '#/components/parameters/itemId'
+    patch:
+      tags: [Extensions]
+      summary: 局部更新影片元数据（管理员；只更新数据库，不自动写 NFO）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true, description: '可选字段：title / originalTitle / sortTitle / overview / year / premiered / runtimeMinutes / rating / officialRating / studio / genres / tags / people[{name,role,type}]' }
+      responses:
+        '200':
+          description: 更新后的完整元数据
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /EmbyNext/Admin/Resources:
+    get:
+      tags: [Admin]
+      summary: 影片维度资源总表（管理员；Q / LibraryId / MissingPoster / MissingNFO / HasAnomaly / SortBy / SortOrder / StartIndex / Limit）
+      responses:
+        '200':
+          description: '{ items: ResourceItem[], totalRecordCount, startIndex }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /EmbyNext/Admin/Files:
+    get:
+      tags: [Admin]
+      summary: 全局文件列表（管理员；LibraryId / MovieId / ResourceId / Status / Segmented / Q / SortBy / SortOrder / StartIndex / Limit）
+      responses:
+        '200':
+          description: '{ items: FileItem[], totalRecordCount, startIndex }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /EmbyNext/Admin/Files/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Admin]
+      summary: 文件详情（所属影片 / 版本 / 资源 / 异常）
+      responses:
+        '200':
+          description: FileItem
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /EmbyNext/Admin/Duplicates:
+    get:
+      tags: [Admin]
+      summary: 重复检测（番号 / 标题+年份 / 同文件名+大小），Limit 为每类分组上限（默认 20，最大 100）
+      parameters:
+        - name: Limit
+          in: query
+          schema: { type: integer, default: 20, maximum: 100 }
+      responses:
+        '200':
+          description: '{ generatedAt, limit, code{totalGroups,groups}, title{...}, file{...} }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/Metadata/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      tags: [Admin]
+      summary: 影片完整可编辑元数据（含 people、providerIds、nfoPath、hasNfo）
+      responses:
+        '200':
+          description: 元数据对象
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /EmbyNext/Admin/Metadata/WriteNFO:
+    post:
+      tags: [Admin]
+      summary: 将数据库元数据原子写回 movie.nfo；可异步触发增量重扫（默认 rescan=true）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [movieId]
+              properties:
+                movieId: { type: integer }
+                rescan: { type: boolean, default: true }
+      responses:
+        '200':
+          description: '{ movieId, path, bytes, writtenAt, rescanStarted }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { description: 写入失败（目录不存在 / 只读挂载等） }
+  /EmbyNext/Admin/People:
+    get:
+      tags: [Admin]
+      summary: 演员列表与作品数（Q / Kind / SortBy=name|movies|credits|id / SortOrder / StartIndex / Limit）
+      responses:
+        '200':
+          description: '{ items: [{id,name,movieCount,creditCount,kinds}], totalRecordCount, startIndex }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/People/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer }
+    patch:
+      tags: [Admin]
+      summary: 演员重命名或合并（name / mergeIntoId；冲突 409，不能合并到自身 400）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                mergeIntoId: { type: integer }
+      responses:
+        '200':
+          description: '{ id, merged, mergedFromId?, name? }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '409': { description: 目标姓名已存在 }
+  /EmbyNext/Admin/Facets/Rename:
+    post:
+      tags: [Admin]
+      summary: 全局重命名类型 / 标签（kind=genre|tag，精确匹配 from，合并去重）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, from, to]
+              properties:
+                kind: { type: string, enum: [genre, tag, genres, tags] }
+                from: { type: string }
+                to: { type: string }
+      responses:
+        '200':
+          description: '{ kind, from, to, moviesUpdated }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/Facets/Delete:
+    post:
+      tags: [Admin]
+      summary: 全局删除类型 / 标签
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, name]
+              properties:
+                kind: { type: string, enum: [genre, tag, genres, tags] }
+                name: { type: string }
+      responses:
+        '200':
+          description: '{ kind, name, moviesUpdated }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/Storage:
+    get:
+      tags: [Admin]
+      summary: 媒体库磁盘容量与索引计数、图片缓存、数据库与日志目录占用
+      responses:
+        '200':
+          description: StorageResponse
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /EmbyNext/Admin/Settings:
+    get:
+      tags: [Admin]
+      summary: 运行时设置（serverName / imageCacheLimitMB / scanOnStart + system 只读信息）
+      responses:
+        '200':
+          description: SettingsResponse
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+    put:
+      tags: [Admin]
+      summary: 更新运行时设置（服务名与缓存上限立即生效；scanOnStart 下次启动生效）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                serverName: { type: string, maxLength: 80 }
+                imageCacheLimitMB: { type: integer, minimum: 8, maximum: 16384 }
+                scanOnStart: { type: boolean }
+      responses:
+        '200':
+          description: 更新后的 SettingsResponse
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /EmbyNext/Admin/Logs:
+    get:
+      tags: [Admin]
+      summary: 日志尾部查询（tail 默认 300 / 最大 2000；level；q；只读末尾 2 MiB）
+      parameters:
+        - name: tail
+          in: query
+          schema: { type: integer, default: 300, maximum: 2000 }
+        - name: level
+          in: query
+          schema: { type: string, enum: [debug, info, warn, error] }
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: '{ path, sizeBytes, scannedBytes, truncated, tail, matched, lines[] }'
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
 components:
   securitySchemes:
     EmbyToken:

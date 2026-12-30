@@ -153,8 +153,19 @@ docker compose up -d --build
 | `GET /EmbyNext/Admin/{ScanRuns,Anomalies,CompatMisses,Libraries,Users}` | 管理面板数据 |
 | `POST|DELETE /EmbyNext/Admin/Users[/{id}]`、`POST /EmbyNext/Admin/Users/{id}/Password` | 账号管理 |
 | `POST /EmbyNext/Admin/Cache/Clear` | 清空缩略图缓存 |
+| `GET /EmbyNext/Facets`、`GET /Genres` | 类型 / 标签 / 年份聚合计数与演员分页；`/Genres` 返回真实类型列表（登录即可） |
+| `GET /EmbyNext/Admin/Resources` | 影片维度资源总表（资源数 / 文件数 / 缺海报 / 缺 NFO / 异常 / 大小，支持筛选排序分页） |
+| `GET /EmbyNext/Admin/Files[/{id}]` | 全局文件列表与详情（按媒体库 / 影片 / 资源 / 状态 / 分段 / 关键词过滤） |
+| `GET /EmbyNext/Admin/Duplicates` | 重复检测：番号、标题+年份、同文件名+大小文件三类分组 |
+| `GET|PATCH /EmbyNext/Admin/Metadata/{id}`、`PATCH /EmbyNext/Items/{id}` | 读取与局部更新元数据（标题、简介、年份、时长、评分、分级、片商、类型、标签、演员；保留演员外部 ID） |
+| `POST /EmbyNext/Admin/Metadata/WriteNFO` | 将数据库元数据原子写回 `movie.nfo`，可选异步触发增量重扫 |
+| `GET /EmbyNext/Admin/People`、`PATCH /EmbyNext/Admin/People/{id}` | 演员列表 / 搜索 / 重命名 / 合并 |
+| `POST /EmbyNext/Admin/Facets/{Rename,Delete}` | 类型 / 标签的全局重命名（含合并去重）与删除 |
+| `GET /EmbyNext/Admin/Storage` | 媒体库磁盘容量、索引计数、图片缓存、数据库与日志目录占用 |
+| `GET|PUT /EmbyNext/Admin/Settings` | 运行时设置：服务名（立即生效）、图片缓存上限（立即生效）、启动扫描（下次启动生效） |
+| `GET /EmbyNext/Admin/Logs` | 日志尾部查询（`tail` / `level` / `q`，只读末尾 2 MiB） |
 
-Web 管理面板入口：`http://<host>:8097/#/admin`（登录管理员后顶部“管理”）。
+补充接口的请求/响应与约束见 [docs/backend-api.md](./docs/backend-api.md)。
 
 ## 架构与资源控制
 
@@ -222,6 +233,7 @@ web/                    前端源码（Vue 3 + Vite + Vue Router + Naive UI 管�
   tests/                Vitest 测试
 docs/frontend-split-plan.md   前后台拆分方案与确认决策
 docs/architecture-split-log.md 拆分实施日志
+docs/backend-api.md    补全的后台 / 扩展接口说明（Facets、资源、文件、重复、元数据、演员标签、存储、设置、日志）
 docs/openapi.yaml       OpenAPI 3.0.3 接口草案（已实现 + 暂缓的播放接口标记）
 Dockerfile / docker-compose.yml / Makefile
 ```
