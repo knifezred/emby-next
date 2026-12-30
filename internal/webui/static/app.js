@@ -18,6 +18,82 @@
   const $ = (sel, root) => (root || document).querySelector(sel);
   const viewEl = () => document.getElementById('view');
 
+  const ICONS = {
+    home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
+    heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21.2l7.8-7.7 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
+    layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 17.5 9 5 9-5" opacity=".45"/>',
+    sliders: '<path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="2.1"/><circle cx="15" cy="12" r="2.1"/><circle cx="8" cy="17" r="2.1"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" stroke-width="2.6"/>',
+    play: '<path d="m8 5 11 7-11 7V5Z"/>',
+    film: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+    folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5Z"/>',
+    refresh: '<path d="M20 11a8 8 0 0 0-14.3-4.6L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.6L20 16"/><path d="M20 20v-4h-4"/>',
+    trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 12.5a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L18 7"/><path d="M10 11v6M14 11v6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    x: '<path d="m6 6 12 12M18 6 6 18"/>',
+    arrowLeft: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+    shield: '<path d="M12 3 4.5 6v5.5c0 4.5 3.2 7.8 7.5 9.5 4.3-1.7 7.5-5 7.5-9.5V6L12 3Z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+    users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.7M17 14.2a5.8 5.8 0 0 1 4 5.8"/>',
+    activity: '<path d="M3 12h4l2.5-7 5 14 2.5-7H21"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4L7 20"/>',
+    hardDrive: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 13h18"/><circle cx="7" cy="16.5" r=".8" fill="currentColor"/><circle cx="10" cy="16.5" r=".8" fill="currentColor"/>',
+    alert: '<path d="M12 4 2.8 20h18.4L12 4Z"/><path d="M12 10v4M12 17.2h.01"/>',
+    star: '<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8L12 3.5Z"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
+    logout: '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l5 4-5 4M20 12H9"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
+    filter: '<path d="M4 5h16l-6.2 7.4V19l-3.6-1.8v-4.8L4 5Z"/>',
+    more: '<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
+    arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  };
+  function icon(name, cls) {
+    const body = ICONS[name] || '';
+    return `<svg class="ic ${cls || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+  function qa(root, sel) {
+    try { return root && typeof root.querySelectorAll === 'function' ? Array.from(root.querySelectorAll(sel)) : []; } catch (e) { return []; }
+  }
+  function setBodyClass(name, on) {
+    const body = document.body;
+    if (body && body.classList) body.classList.toggle(name, !!on);
+  }
+  function closeMobileSidebar() { setBodyClass('sidebar-open', false); }
+  function closeUserMenu() {
+    const menu = document.getElementById('user-menu');
+    if (menu && menu.classList) menu.classList.remove('open');
+  }
+  function animateView() {
+    const v = viewEl();
+    if (!v || !v.classList) return;
+    v.classList.remove('page-enter');
+    if (typeof v.offsetWidth === 'number') void v.offsetWidth;
+    v.classList.add('page-enter');
+  }
+  function routeMeta(hash) {
+    let h = (hash || location.hash || '#/').slice(1);
+    const qi = h.indexOf('?');
+    let path = qi >= 0 ? h.slice(0, qi) : h;
+    const params = new URLSearchParams(qi >= 0 ? h.slice(qi + 1) : '');
+    if (!path.startsWith('/')) path = '/' + path;
+    if (path === '/' || path === '/index.html') return { group: '媒体库', title: '首页' };
+    if (path.startsWith('/library/')) return { group: '媒体库', title: params.get('name') || '媒体库' };
+    if (path === '/search') return { group: '搜索', title: params.get('q') ? `“${params.get('q')}”` : '全局搜索' };
+    if (path === '/favorites') return { group: '个人', title: '收藏' };
+    if (path === '/watched') return { group: '个人', title: '已看' };
+    if (path === '/collections') return { group: '媒体库', title: '合集' };
+    if (path.startsWith('/collection/')) return { group: '合集', title: '合集详情' };
+    if (path.startsWith('/item/')) return { group: '影片', title: '影片详情' };
+    if (path === '/admin') return { group: '系统', title: '管理控制台' };
+    return { group: 'EmbyNext', title: '页面' };
+  }
+
   function esc(v) {
     return String(v == null ? '' : v)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -141,40 +217,101 @@
     } catch (e) { /* ignore */ }
   }
 
-  /* ---------------- header ---------------- */
+  /* ---------------- app shell: sidebar + topbar ---------------- */
   function renderHeader() {
     const top = document.getElementById('topbar');
-    if (!state.token) { top.innerHTML = ''; top.style.display = 'none'; return; }
-    top.style.display = 'flex';
+    const side = document.getElementById('sidebar');
+    if (!state.token) {
+      setBodyClass('auth-mode', true);
+      if (top) { top.innerHTML = ''; top.style.display = 'none'; }
+      if (side) { side.innerHTML = ''; side.style.display = 'none'; }
+      return;
+    }
+    setBodyClass('auth-mode', false);
+    if (top) top.style.display = '';
+    if (side) side.style.display = '';
+
     const hash = location.hash || '#/';
-    const isActive = (p) => hash === p || hash.startsWith(p + '/') || (p !== '#/' && hash.startsWith(p + '?')) ? 'active' : '';
-    const adminLink = state.user && state.user.Policy && state.user.Policy.IsAdministrator ? `<a href="#/admin" class="${isActive('#/admin')}">管理</a>` : '';
-    top.innerHTML = `
-      <a class="brand" href="#/"><span class="logo">E</span>${esc((state.server && state.server.ServerName) || 'EmbyNext')}</a>
-      <nav>
-        <a href="#/" class="${hash === '#/' ? 'active' : ''}">首页</a>
-        <a href="#/favorites" class="${isActive('#/favorites')}">收藏</a>
-        <a href="#/watched" class="${isActive('#/watched')}">已看</a>
-        <a href="#/collections" class="${isActive('#/collections')}">合集</a>
-        ${adminLink}
+    const isActive = (p) => (p === '#/' ? hash === '#/' || hash === '' || hash === '#' : hash === p || hash.startsWith(p + '/') || hash.startsWith(p + '?'));
+    const activeCls = (p) => isActive(p) ? 'active' : '';
+    const admin = state.user && state.user.Policy && state.user.Policy.IsAdministrator;
+    const serverName = (state.server && state.server.ServerName) || 'EmbyNext';
+
+    if (side) side.innerHTML = `
+      <a class="sidebar-brand" href="#/">
+        <span class="logo">${icon('play', 'sm')}</span>
+        <span class="brand-text">${esc(serverName)}<span class="brand-sub">Media Index</span></span>
+      </a>
+      <div class="sidebar-group-label">浏览</div>
+      <nav class="sidebar-nav" aria-label="浏览">
+        <a class="sidebar-link ${activeCls('#/')}" href="#/">${icon('home')}<span>首页</span></a>
+        <a class="sidebar-link ${activeCls('#/favorites')}" href="#/favorites">${icon('heart')}<span>收藏</span></a>
+        <a class="sidebar-link ${activeCls('#/watched')}" href="#/watched">${icon('checkCircle')}<span>已看</span></a>
+        <a class="sidebar-link ${activeCls('#/collections')}" href="#/collections">${icon('layers')}<span>合集</span></a>
       </nav>
-      <form class="top-search" id="top-search-form">
-        <input type="search" id="top-search-input" placeholder="搜索标题 / 番号 / 演员" autocomplete="off">
-        <button class="btn" type="submit">搜索</button>
-      </form>
-      <div class="user-box">
-        <span class="user-chip">${esc(state.user ? state.user.Name : '')}</span>
-        <button class="btn small" id="logout-btn">退出</button>
+      ${admin ? `
+      <div class="sidebar-group-label">系统</div>
+      <nav class="sidebar-nav" aria-label="系统">
+        <a class="sidebar-link ${activeCls('#/admin')}" href="#/admin">${icon('sliders')}<span>管理控制台</span></a>
+      </nav>` : ''}
+      <div class="sidebar-spacer"></div>
+      <div class="sidebar-foot">
+        <div class="sidebar-status">
+          <span class="dot"></span>
+          <div class="status-copy">
+            <span class="status-title">服务在线</span>
+            <span class="status-sub">${esc(serverName)} · Emby 兼容</span>
+          </div>
+        </div>
       </div>`;
+
+    const meta = routeMeta(hash);
+    const initial = (state.user && state.user.Name ? state.user.Name : '?').slice(0, 1).toUpperCase();
+    if (top) top.innerHTML = `
+      <button class="btn ghost icon topbar-menu-btn" id="menu-btn" type="button" data-tip="导航" aria-label="打开导航">${icon('menu')}</button>
+      <div class="topbar-heading">
+        <span class="topbar-crumb">${esc(meta.group)}</span>
+        <span class="topbar-title">${esc(meta.title)}</span>
+      </div>
+      <div class="topbar-spacer"></div>
+      <form class="top-search" id="top-search-form" role="search">
+        ${icon('search', 'sm')}
+        <input type="search" id="top-search-input" placeholder="搜索标题 / 番号 / 演员" autocomplete="off" aria-label="搜索影片">
+        <kbd>/</kbd>
+      </form>
+      <div class="user-menu" id="user-menu">
+        <button class="user-menu-btn" id="user-menu-btn" type="button" aria-haspopup="menu" aria-label="账号菜单">
+          <span class="user-avatar">${esc(initial)}</span>
+          <span class="user-menu-name">${esc(state.user ? state.user.Name : '')}</span>
+          ${icon('chevronDown', 'sm')}
+        </button>
+        <div class="user-menu-list" role="menu">
+          ${admin ? `<a class="user-menu-item" href="#/admin" role="menuitem">${icon('settings', 'sm')}管理控制台</a><div class="user-menu-sep"></div>` : ''}
+          <button class="user-menu-item danger" id="logout-btn" type="button" role="menuitem">${icon('logout', 'sm')}退出登录</button>
+        </div>
+      </div>`;
+
     const form = document.getElementById('top-search-form');
-    form.addEventListener('submit', (e) => {
+    if (form) form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const q = document.getElementById('top-search-input').value.trim();
+      const input = document.getElementById('top-search-input');
+      const q = (input?.value || '').trim();
       if (q) location.hash = '#/search?q=' + encodeURIComponent(q);
     });
-    document.getElementById('logout-btn').addEventListener('click', async () => {
+    const menuBtn = document.getElementById('user-menu-btn');
+    const menu = document.getElementById('user-menu');
+    if (menuBtn && menu) menuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (menu.classList) menu.classList.toggle('open');
+    });
+    const menuBtnMobile = document.getElementById('menu-btn');
+    if (menuBtnMobile) menuBtnMobile.addEventListener('click', () => setBodyClass('sidebar-open', true));
+    const logoutBtn = document.getElementById('logout-btn');
+    if (logoutBtn) logoutBtn.addEventListener('click', async () => {
       try { await api('/Sessions/Logout', { method: 'POST', noAuthRedirect: true }); } catch (e) {}
       clearSession();
+      closeUserMenu();
+      closeMobileSidebar();
       renderHeader();
       renderLogin('');
     });
@@ -187,14 +324,23 @@
     viewEl().innerHTML = `
       <div class="login-wrap">
         <div class="login-card">
-          <h1>${esc(name)}</h1>
-          <p>使用本机账号登录 EmbyNext</p>
+          <div class="login-brand">
+            <span class="logo">${icon('play', 'lg')}</span>
+            <div>
+              <h1>${esc(name)}</h1>
+              <p class="login-sub">EmbyNext · 独立影视索引浏览服务</p>
+            </div>
+          </div>
           <form id="login-form">
-            <div class="field"><label>用户名</label><input type="text" id="login-user" autocomplete="username" required autofocus></div>
-            <div class="field"><label>密码</label><input type="password" id="login-pass" autocomplete="current-password" required></div>
+            <div class="field"><label for="login-user">用户名</label><input type="text" id="login-user" autocomplete="username" required autofocus></div>
+            <div class="field"><label for="login-pass">密码</label><input type="password" id="login-pass" autocomplete="current-password" required></div>
             <div class="error-text" id="login-error">${esc(message || '')}</div>
-            <button class="btn primary" type="submit" style="width:100%">登录</button>
+            <button class="btn primary wide" type="submit" id="login-submit">登录</button>
           </form>
+          <div class="login-foot">
+            <span>${icon('shield', 'sm')} 本机账号认证</span>
+            <span>Emby 兼容</span>
+          </div>
         </div>
       </div>`;
     document.getElementById('login-form').addEventListener('submit', async (e) => {
@@ -202,7 +348,9 @@
       const username = document.getElementById('login-user').value.trim();
       const pw = document.getElementById('login-pass').value;
       const errEl = document.getElementById('login-error');
+      const submit = document.getElementById('login-submit');
       errEl.textContent = '';
+      if (submit) { submit.disabled = true; submit.classList?.add('loading'); submit.textContent = '正在登录…'; }
       try {
         const auth = await api('/Users/AuthenticateByName', {
           method: 'POST', noAuthRedirect: true,
@@ -211,10 +359,11 @@
         });
         saveSession(auth);
         renderHeader();
-        if (!location.hash || location.hash === '#/login') location.hash = '#/';
-        else route();
+        if (!location.hash || location.hash === '#/login' || location.hash === '#/') route();
+        else location.hash = '#/';
       } catch (err) {
         errEl.textContent = err.message || '登录失败';
+        if (submit) { submit.disabled = false; submit.classList?.remove('loading'); submit.textContent = '登录'; }
       }
     });
   }
@@ -808,9 +957,12 @@
     gridRequest?.abort();
     gridRequest = null;
     if (gridObserver) { gridObserver.disconnect(); gridObserver = null; }
+    closeMobileSidebar();
+    closeUserMenu();
     const { path, params } = parseHash();
     if (!state.token) { renderLogin(''); return; }
     renderHeader();
+    animateView();
     try {
       if (path === '/' || path === '/index.html') {
         await renderHome(seq);
@@ -865,6 +1017,23 @@
       }
     }
     window.addEventListener('hashchange', route);
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('click', (e) => {
+        const menu = document.getElementById('user-menu');
+        if (menu && menu.classList && menu.classList.contains('open') && !(menu.contains && menu.contains(e.target))) menu.classList.remove('open');
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { closeUserMenu(); closeMobileSidebar(); }
+        if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          const t = e.target;
+          const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+          const input = document.getElementById('top-search-input');
+          if (!typing && input && input.offsetParent !== null) { e.preventDefault(); input.focus(); }
+        }
+      });
+    }
+    const scrim = document.getElementById('sidebar-scrim');
+    if (scrim) scrim.addEventListener('click', closeMobileSidebar);
     if (!state.token) renderLogin(''); else route();
   }
 
