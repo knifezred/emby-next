@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed static
+//go:embed all:static
 var staticFS embed.FS
 
 // Handler returns the static handler for the Web UI.
