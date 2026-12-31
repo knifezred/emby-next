@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveGuard, safeNext } from '@/router'
+import router, { resolveGuard, safeNext } from '@/router'
 
 const adminTarget = {
   name: 'admin-overview',
@@ -58,5 +58,42 @@ describe('router guard', () => {
     expect(safeNext('https://evil.example')).toBe('')
     expect(safeNext('/login?next=/x')).toBe('')
     expect(safeNext('/admin/overview')).toBe('/admin/overview')
+  })
+})
+
+describe('route table', () => {
+  const adminPages = [
+    'admin-files',
+    'admin-duplicates',
+    'admin-metadata',
+    'admin-people',
+    'admin-settings',
+    'admin-logs',
+  ]
+
+  it('maps the former placeholder admin modules to real guarded pages', () => {
+    const loaders = new Set()
+    for (const name of adminPages) {
+      const route = router.getRoutes().find((r) => r.name === name)
+      expect(route, name).toBeTruthy()
+      expect(route.meta.admin).toBe(true)
+      expect(route.meta.title).toBeTruthy()
+      expect(route.meta.group).not.toBe('规划中')
+      const loader = route.components.default
+      expect(typeof loader, name).toBe('function')
+      loaders.add(loader)
+    }
+    expect(loaders.size).toBe(adminPages.length)
+  })
+
+  it('serves actors and tags as real directory pages instead of placeholders', () => {
+    const notFound = router.getRoutes().find((r) => r.name === 'not-found')
+    for (const name of ['people', 'tags']) {
+      const route = router.getRoutes().find((r) => r.name === name)
+      expect(route, name).toBeTruthy()
+      expect(route.meta.nav).toBe(name)
+      expect(typeof route.components.default).toBe('function')
+      expect(route.components.default).not.toBe(notFound.components.default)
+    }
   })
 })

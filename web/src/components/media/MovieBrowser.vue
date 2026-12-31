@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api, currentUserId, movieQuery } from '@/api/client'
 import { on } from '@/stores/events'
 import { toast, toastError } from '@/stores/toast'
@@ -10,6 +10,7 @@ import MovieRow from './MovieRow.vue'
 
 const LIMIT = 60
 const route = useRoute()
+const router = useRouter()
 const uid = computed(() => currentUserId.value)
 const mode = computed(() => route.name)
 
@@ -42,10 +43,11 @@ const showLibraryPills = computed(() => mode.value === 'movies')
 const showFilterChips = computed(() => !fixedFilter.value)
 const showControls = computed(() => mode.value !== 'collection')
 const showBatch = computed(() => ['movies', 'library', 'search', 'favorites', 'watched', 'person'].includes(mode.value))
+const activeGenre = computed(() => (mode.value === 'movies' ? String(route.query.genre || '').trim() : ''))
 
 const title = computed(() => {
   switch (mode.value) {
-    case 'movies': return '电影'
+    case 'movies': return activeGenre.value || '电影'
     case 'library': return libraryName.value || '媒体库'
     case 'search': return searchLabel.value ? `“${searchLabel.value}”` : '搜索'
     case 'favorites': return '我的收藏'
@@ -56,7 +58,7 @@ const title = computed(() => {
 })
 
 const eyebrow = computed(() => ({
-  movies: '媒体库',
+  movies: activeGenre.value ? '类型' : '媒体库',
   library: '媒体库',
   search: '全局搜索',
   favorites: '个人片单',
@@ -65,7 +67,9 @@ const eyebrow = computed(() => ({
 }[mode.value] || '影片'))
 
 const subtitle = computed(() => ({
-  movies: '按标题、入库时间、年份、评分与时长排序，支持筛选与批量操作',
+  movies: activeGenre.value
+    ? `类型「${activeGenre.value}」下的全部影片，可按媒体库二次筛选`
+    : '按标题、入库时间、年份、评分与时长排序，支持筛选与批量操作',
   library: '当前媒体库的全部影片',
   search: '跨全部媒体库搜索标题、番号、演员与标签',
   favorites: '当前账号收藏的影片，跨设备实时同步',
@@ -102,6 +106,7 @@ function buildQuery() {
   if (mode.value === 'library') p.ParentId = libraryId.value
   else if (mode.value === 'movies' && libraryId.value) p.ParentId = libraryId.value
   if (mode.value === 'person' && route.params.personId) p.PersonIds = String(route.params.personId)
+  if (activeGenre.value) p.Genres = activeGenre.value
   const term = localSearch.value.trim()
   if (term) p.SearchTerm = term
   if (effectiveFilter.value) p.Filters = effectiveFilter.value
@@ -205,6 +210,10 @@ function toggleOrder() {
 function setView(v) {
   viewMode.value = v
   try { localStorage.setItem('embynext_view', v) } catch (e) { /* ignore */ }
+}
+
+function clearGenre() {
+  router.push({ name: 'movies' })
 }
 
 function pickLibrary(id) {
@@ -409,6 +418,10 @@ onBeforeUnmount(() => {
           />
           <button class="mc-search-apply" type="submit">搜索</button>
         </form>
+
+        <button v-if="activeGenre" class="mc-chip active" type="button" title="清除类型筛选" @click="clearGenre">
+          类型：{{ activeGenre }} ×
+        </button>
 
         <div v-if="showFilterChips" class="mc-chip-group" role="group" aria-label="筛选">
           <button

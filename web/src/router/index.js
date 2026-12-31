@@ -2,12 +2,6 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { session, isAdmin } from '@/api/client'
 import MediaLayout from '@/layouts/MediaLayout.vue'
 
-const planned = (title, group, desc, apis) => ({
-  title,
-  group,
-  planned: { desc, apis },
-})
-
 const routes = [
   {
     path: '/login',
@@ -88,22 +82,14 @@ const routes = [
       {
         path: 'people',
         name: 'people',
-        component: () => import('@/views/media/MediaPlaceholderView.vue'),
-        meta: {
-          title: '演员',
-          nav: '',
-          placeholder: '演员目录需要后端提供演员枚举接口（例如 /EmbyNext/Facets）。目前可以从任意影片详情点击演员卡片查看其全部作品。',
-        },
+        component: () => import('@/views/media/PeopleView.vue'),
+        meta: { title: '演员', nav: 'people' },
       },
       {
         path: 'tags',
         name: 'tags',
-        component: () => import('@/views/media/MediaPlaceholderView.vue'),
-        meta: {
-          title: '标签',
-          nav: '',
-          placeholder: '类型与标签目录需要后端提供聚合枚举接口。目前可在影片详情查看类型与标签，并通过搜索框按关键词检索。',
-        },
+        component: () => import('@/views/media/TagsView.vue'),
+        meta: { title: '标签', nav: 'tags' },
       },
     ],
   },
@@ -146,54 +132,26 @@ const routes = [
       {
         path: 'files',
         name: 'admin-files',
-        component: () => import('@/views/admin/PlannedModule.vue'),
-        meta: {
-          admin: true,
-          icon: 'hardDrive',
-          ...planned('文件管理', '规划中', '按文件维度浏览 STRM 文件、路径、资源归属与分段状态，支持筛选与定位所属影片。', [
-            'GET /EmbyNext/Admin/Files（分页、媒体库、状态、关键词筛选）',
-            'GET /EmbyNext/Admin/Files/{id}（归属影片 / 版本 / 资源 / 异常）',
-          ]),
-        },
+        component: () => import('@/views/admin/AdminFiles.vue'),
+        meta: { admin: true, title: '文件管理', group: '媒体', icon: 'hardDrive' },
       },
       {
         path: 'duplicates',
         name: 'admin-duplicates',
-        component: () => import('@/views/admin/PlannedModule.vue'),
-        meta: {
-          admin: true,
-          icon: 'layers',
-          ...planned('重复文件管理', '规划中', '检测番号重复、同标题多版本、相同文件大小或路径相似的媒体文件，并给出人工核对视图。', [
-            'GET /EmbyNext/Admin/Duplicates（按番号 / 大小 / 路径相似度检测）',
-          ]),
-        },
+        component: () => import('@/views/admin/AdminDuplicates.vue'),
+        meta: { admin: true, title: '重复文件', group: '媒体', icon: 'layers' },
       },
       {
         path: 'metadata',
         name: 'admin-metadata',
-        component: () => import('@/views/admin/PlannedModule.vue'),
-        meta: {
-          admin: true,
-          icon: 'edit',
-          ...planned('元数据维护', '规划中', '编辑影片标题、简介、类型、标签与演员，并安全写回 movie.nfo 后重新索引。', [
-            'PATCH /EmbyNext/Items/{id}（元数据字段更新）',
-            'POST /EmbyNext/Admin/Metadata/WriteNFO（写回 NFO 并重扫）',
-          ]),
-        },
+        component: () => import('@/views/admin/AdminMetadata.vue'),
+        meta: { admin: true, title: '元数据维护', group: '资料', icon: 'edit' },
       },
       {
         path: 'people',
         name: 'admin-people',
-        component: () => import('@/views/admin/PlannedModule.vue'),
-        meta: {
-          admin: true,
-          icon: 'users',
-          ...planned('演员与标签', '规划中', '演员、类型、标签的聚合列表与维护，包括合并、重命名和作品数统计。', [
-            'GET /EmbyNext/Admin/People（列表、作品数、搜索）',
-            'GET /EmbyNext/Facets（类型 / 标签及计数）',
-            'PATCH /EmbyNext/Admin/People/{id}（合并 / 重命名）',
-          ]),
-        },
+        component: () => import('@/views/admin/AdminPeople.vue'),
+        meta: { admin: true, title: '演员与标签', group: '资料', icon: 'users' },
       },
       {
         path: 'storage',
@@ -210,27 +168,14 @@ const routes = [
       {
         path: 'settings',
         name: 'admin-settings',
-        component: () => import('@/views/admin/PlannedModule.vue'),
-        meta: {
-          admin: true,
-          icon: 'settings',
-          ...planned('系统设置', '规划中', '配置缓存上限、扫描行为等运行参数；当前仅可在「存储与缓存」查看现有配置。', [
-            'GET /EmbyNext/Admin/Settings',
-            'PUT /EmbyNext/Admin/Settings（缓存上限、扫描并发等）',
-          ]),
-        },
+        component: () => import('@/views/admin/AdminSettings.vue'),
+        meta: { admin: true, title: '系统设置', group: '系统', icon: 'settings' },
       },
       {
         path: 'logs',
         name: 'admin-logs',
-        component: () => import('@/views/admin/PlannedModule.vue'),
-        meta: {
-          admin: true,
-          icon: 'terminal',
-          ...planned('日志', '规划中', '查看服务运行日志、扫描日志与错误追踪。', [
-            'GET /EmbyNext/Admin/Logs?tail=500（服务运行与扫描日志）',
-          ]),
-        },
+        component: () => import('@/views/admin/AdminLogs.vue'),
+        meta: { admin: true, title: '日志', group: '系统', icon: 'terminal' },
       },
     ],
   },

@@ -27,16 +27,16 @@ const groups = [
       { name: 'admin-libraries', path: '/admin/libraries', title: '媒体库', icon: 'folder' },
       { name: 'admin-scans', path: '/admin/scans', title: '扫描任务', icon: 'refresh' },
       { name: 'admin-resources', path: '/admin/resources', title: '媒体资源', icon: 'film' },
+      { name: 'admin-files', path: '/admin/files', title: '文件管理', icon: 'hardDrive' },
+      { name: 'admin-duplicates', path: '/admin/duplicates', title: '重复文件', icon: 'layers' },
       { name: 'admin-issues', path: '/admin/issues', title: '异常与兼容', icon: 'alert' },
     ],
   },
   {
-    label: '规划中',
+    label: '资料',
     items: [
-      { name: 'admin-files', path: '/admin/files', title: '文件管理', icon: 'hardDrive', planned: true },
-      { name: 'admin-duplicates', path: '/admin/duplicates', title: '重复文件', icon: 'layers', planned: true },
-      { name: 'admin-metadata', path: '/admin/metadata', title: '元数据维护', icon: 'edit', planned: true },
-      { name: 'admin-people', path: '/admin/people', title: '演员与标签', icon: 'users', planned: true },
+      { name: 'admin-metadata', path: '/admin/metadata', title: '元数据维护', icon: 'edit' },
+      { name: 'admin-people', path: '/admin/people', title: '演员与标签', icon: 'users' },
     ],
   },
   {
@@ -44,8 +44,8 @@ const groups = [
     items: [
       { name: 'admin-storage', path: '/admin/storage', title: '存储与缓存', icon: 'database' },
       { name: 'admin-users', path: '/admin/users', title: '账号管理', icon: 'shield' },
-      { name: 'admin-settings', path: '/admin/settings', title: '系统设置', icon: 'settings', planned: true },
-      { name: 'admin-logs', path: '/admin/logs', title: '日志', icon: 'terminal', planned: true },
+      { name: 'admin-settings', path: '/admin/settings', title: '系统设置', icon: 'settings' },
+      { name: 'admin-logs', path: '/admin/logs', title: '日志', icon: 'terminal' },
     ],
   },
 ]
@@ -200,12 +200,11 @@ onBeforeUnmount(() => {
                 v-for="item in group.items"
                 :key="item.name"
                 class="ad-nav-link"
-                :class="{ active: isActive(item), planned: item.planned }"
+                :class="{ active: isActive(item) }"
                 :to="item.path"
               >
                 <AppIcon :name="item.icon" size="sm" />
                 <span class="ad-nav-text">{{ item.title }}</span>
-                <span v-if="item.planned" class="ad-nav-badge">规划</span>
               </router-link>
             </template>
           </nav>
@@ -308,13 +307,12 @@ onBeforeUnmount(() => {
                 v-for="item in group.items"
                 :key="item.name"
                 class="ad-nav-link"
-                :class="{ active: isActive(item), planned: item.planned }"
+                :class="{ active: isActive(item) }"
                 :to="item.path"
                 @click="mobileOpen = false"
               >
                 <AppIcon :name="item.icon" size="sm" />
                 <span class="ad-nav-text">{{ item.title }}</span>
-                <span v-if="item.planned" class="ad-nav-badge">规划</span>
               </router-link>
             </template>
           </nav>

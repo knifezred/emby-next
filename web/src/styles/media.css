@@ -1615,6 +1615,65 @@
 .mc-forbidden-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
 .mc-placeholder-page { display: block; padding: 0; min-height: 100vh; }
 
+/* ---------- People directory & tag directory ---------- */
+.mc-skeleton-person {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 13px 10px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.mc-skeleton-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  flex: 0 0 40px;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0.045) 30%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.045) 70%);
+  background-size: 200% 100%;
+  animation: mc-shimmer 1.6s ease-in-out infinite;
+}
+.mc-skeleton-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.mc-skeleton-lines .mc-skeleton-line { margin: 0; }
+.mc-more { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 0 8px; }
+.mc-more-done { font-size: 12px; color: var(--m-text-3); }
+.mc-facet-section { margin-top: 8px; }
+.mc-facet-section + .mc-facet-section { margin-top: 34px; }
+.mc-facet-head-count { font-size: 12px; font-weight: 500; color: var(--m-text-3); margin-left: 4px; }
+.mc-facet-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.mc-facet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--m-text);
+  font-size: 12.5px;
+  transition: background var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast), color var(--dur-fast);
+}
+.mc-facet-pill:hover {
+  background: rgba(124, 156, 255, 0.16);
+  border-color: rgba(124, 156, 255, 0.42);
+  color: #fff;
+  transform: translateY(-1px);
+}
+.mc-facet-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-facet-count { font-size: 11px; color: var(--m-text-3); font-variant-numeric: tabular-nums; }
+.mc-facet-pill:hover .mc-facet-count { color: #c9d6ff; }
+.mc-facet-skeleton { display: flex; flex-wrap: wrap; gap: 8px; }
+.mc-skeleton-chip {
+  width: 96px;
+  height: 36px;
+  border-radius: 999px;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0.045) 30%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.045) 70%);
+  background-size: 200% 100%;
+  animation: mc-shimmer 1.6s ease-in-out infinite;
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
   .mc-hero-picks { width: 210px; }
@@ -1696,4 +1755,9 @@
   .mc-bulk-actions { width: 100%; }
   .mc-bulk-close { margin-left: auto; }
   .mc-collection-actions .mc-icon-btn:nth-child(2) { display: none; }
+}
+
+@media (max-width: 560px) {
+  .mc-facet-pill { height: 34px; padding: 0 12px; font-size: 12px; }
+  .mc-facet-name { max-width: 150px; }
 }

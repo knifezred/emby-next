@@ -25,6 +25,8 @@ const admin = computed(() => isAdmin.value)
 const navItems = [
   { key: 'home', label: '首页', to: '/' },
   { key: 'movies', label: '电影', to: '/movies' },
+  { key: 'people', label: '演员', to: '/people' },
+  { key: 'tags', label: '标签', to: '/tags' },
   { key: 'collections', label: '合集', to: '/collections' },
   { key: 'favorites', label: '收藏', to: '/favorites' },
   { key: 'watched', label: '已看', to: '/watched' },
@@ -228,7 +230,7 @@ onBeforeUnmount(() => {
             :to="item.to"
             @click="mobileOpen = false"
           >
-            <AppIcon :name="{ home: 'home', movies: 'film', collections: 'layers', favorites: 'heart', watched: 'checkCircle' }[item.key]" />
+            <AppIcon :name="{ home: 'home', movies: 'film', people: 'users', tags: 'bookmark', collections: 'layers', favorites: 'heart', watched: 'checkCircle' }[item.key]" />
             {{ item.label }}
           </router-link>
         </nav>
