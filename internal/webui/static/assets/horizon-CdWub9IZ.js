@@ -1,0 +1,1 @@
+var e=`/static/assets/horizon-BIPbLbT4.webp`;export{e as t};

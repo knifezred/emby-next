@@ -21,7 +21,7 @@ const ud = computed(() => props.item.UserData || {})
 const meta = computed(() => {
   const out = []
   if (props.item.ProductionYear) out.push(String(props.item.ProductionYear))
-  if (props.item.PremiereDate) out.push(String(props.item.PremiereDate).slice(0, 10))
+  if (!props.item.ProductionYear && props.item.PremiereDate) out.push(String(props.item.PremiereDate).slice(0, 10))
   if (props.item.RunTimeTicks) out.push(fmtRuntime(props.item.RunTimeTicks))
   if (props.item.CommunityRating) out.push(`★ ${Number(props.item.CommunityRating).toFixed(1)}`)
   return out
@@ -39,13 +39,13 @@ function onClick() {
     :class="{ selectable, selected }"
     tabindex="0"
     @click="onClick"
-    @keydown.enter.prevent="onClick"
+    @keydown.enter.self.prevent="onClick"
   >
     <span v-if="selectable" class="mc-select-mark static" :class="{ on: selected }">
       <AppIcon v-if="selected" name="check" size="sm" />
     </span>
     <div class="mc-row-poster">
-      <img v-if="!imgError" :src="poster" loading="lazy" decoding="async" alt="" @error="imgError = true" />
+      <img v-if="!imgError && (!item.ImageTags || item.ImageTags.Primary)" :src="poster" loading="lazy" decoding="async" alt="" @error="imgError = true" />
       <div v-else class="mc-poster-ph"><AppIcon name="film" /></div>
     </div>
     <div class="mc-row-main">

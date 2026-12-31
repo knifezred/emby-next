@@ -1,12 +1,8 @@
-<script setup>
-import { computed } from 'vue'
-
-const props = defineProps({
-  name: { type: String, required: true },
-  size: { type: String, default: '' },
-})
-
+<script>
 const ICONS = {
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/>',
+  eyeOff: '<path d="M3 3l18 18M9 5.5Q16 3 22 12q-.8 1.6-2.8 3.6M6 7Q3 10 2 12q5 9 15 6M10 10a3 3 0 0 0 4 4"/>',
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
   heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21.2l7.8-7.7 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -53,7 +49,13 @@ const ICONS = {
   database: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
 }
 
-const body = computed(() => ICONS[props.name] || '')
+</script>
+
+<script setup>
+defineProps({
+  name: { type: String, required: true },
+  size: { type: String, default: '' },
+})
 </script>
 
 <template>
@@ -67,6 +69,6 @@ const body = computed(() => ICONS[props.name] || '')
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
-    v-html="body"
+    v-html="ICONS[name] || ''"
   />
 </template>

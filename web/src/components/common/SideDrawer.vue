@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps({
@@ -9,7 +9,22 @@ const props = defineProps({
 })
 const emit = defineEmits(['close'])
 
+const panel = ref(null)
+let previousFocus
+
 function onKeydown(e) {
+  if (e.key === 'Tab' && panel.value) {
+    const focusable = panel.value.querySelectorAll('button:enabled, input:enabled, a[href]')
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last?.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first?.focus()
+    }
+  }
   if (e.key === 'Escape') {
     e.stopPropagation()
     emit('close')
@@ -23,7 +38,16 @@ function lockScroll(lock) {
   else document.removeEventListener('keydown', onKeydown)
 }
 
-watch(() => props.open, lockScroll)
+watch(() => props.open, async open => {
+  lockScroll(open)
+  if (open) {
+    previousFocus = document.activeElement
+    await nextTick()
+    panel.value?.querySelector('input[type="search"], button')?.focus()
+  } else {
+    previousFocus?.focus({ preventScroll: true })
+  }
+})
 onBeforeUnmount(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeydown)
@@ -38,7 +62,9 @@ onBeforeUnmount(() => {
       <div v-if="open" class="en-drawer-wrap">
         <div class="en-drawer-scrim" @click="emit('close')" />
         <aside
+          ref="panel"
           class="en-drawer-panel"
+          :aria-label="title"
           role="dialog"
           aria-modal="true"
           :style="{ width: `min(${width}px, 100vw)` }"

@@ -5,6 +5,7 @@ import { NConfigProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
 import { logout, session } from '@/api/client'
 import { initialOf } from '@/utils/format'
 import AppIcon from '@/components/common/AppIcon.vue'
+import CommandMenu from '@/components/admin/CommandMenu.vue'
 import '@/styles/admin.css'
 
 const route = useRoute()
@@ -16,69 +17,47 @@ const quickSearch = ref('')
 const searchEl = ref(null)
 const mobileOpen = ref(false)
 
-const groups = [
-  {
-    label: '总览',
-    items: [{ name: 'admin-overview', path: '/admin/overview', title: '概览', icon: 'activity' }],
-  },
-  {
-    label: '媒体',
-    items: [
-      { name: 'admin-libraries', path: '/admin/libraries', title: '媒体库', icon: 'folder' },
-      { name: 'admin-scans', path: '/admin/scans', title: '扫描任务', icon: 'refresh' },
-      { name: 'admin-resources', path: '/admin/resources', title: '媒体资源', icon: 'film' },
-      { name: 'admin-files', path: '/admin/files', title: '文件管理', icon: 'hardDrive' },
-      { name: 'admin-duplicates', path: '/admin/duplicates', title: '重复文件', icon: 'layers' },
-      { name: 'admin-issues', path: '/admin/issues', title: '异常与兼容', icon: 'alert' },
-    ],
-  },
-  {
-    label: '资料',
-    items: [
-      { name: 'admin-metadata', path: '/admin/metadata', title: '元数据维护', icon: 'edit' },
-      { name: 'admin-people', path: '/admin/people', title: '演员与标签', icon: 'users' },
-    ],
-  },
-  {
-    label: '系统',
-    items: [
-      { name: 'admin-storage', path: '/admin/storage', title: '存储与缓存', icon: 'database' },
-      { name: 'admin-users', path: '/admin/users', title: '账号管理', icon: 'shield' },
-      { name: 'admin-settings', path: '/admin/settings', title: '系统设置', icon: 'settings' },
-      { name: 'admin-logs', path: '/admin/logs', title: '日志', icon: 'terminal' },
-    ],
-  },
-]
+const commands = ref(null)
+const groups = []
+for (const child of router.options.routes.find(route => route.path === '/admin').children) {
+  const { group: label, icon, title } = child.meta
+  let group = groups.find(entry => entry.label === label)
+  if (!group) {
+    group = { label, items: [] }
+    groups.push(group)
+  }
+  group.items.push({ name: child.name, path: '/admin/' + child.path, icon, title })
+}
 
 const themeOverrides = {
   common: {
-    primaryColor: '#6ea8ff',
-    primaryColorHover: '#8ab8ff',
-    primaryColorPressed: '#4f8ff0',
-    primaryColorSuppl: '#6ea8ff',
+    primaryColor: '#aba5ff',
+    primaryColorHover: '#c2bdff',
+    primaryColorPressed: '#635bcc',
+    primaryColorSuppl: '#aba5ff',
     borderRadius: '8px',
     borderRadiusSmall: '6px',
     fontSize: '13px',
     fontSizeSmall: '12px',
     fontFamily: 'var(--font-sans)',
-    bodyColor: '#0b0d12',
-    cardColor: '#11141b',
-    modalColor: '#12151d',
-    popoverColor: '#151922',
-    tableColor: '#0f1218',
-    tableHeaderColor: '#0c0f14',
+    bodyColor: '#111113',
+    cardColor: '#19191d',
+    modalColor: '#1e1e22',
+    popoverColor: '#24242a',
+    tableColor: '#19191d',
+    tableHeaderColor: '#151518',
     borderColor: 'rgba(255, 255, 255, 0.09)',
     dividerColor: 'rgba(255, 255, 255, 0.07)',
     textColorBase: '#e8ecf4',
     textColor1: '#f2f5fa',
     textColor2: '#c3cad6',
-    textColor3: '#8b93a3',
+    textColor3: '#a3a3ae',
     hoverColor: 'rgba(255, 255, 255, 0.05)',
   },
   DataTable: {
-    thColor: '#0c0f14',
-    thTextColor: '#8b93a3',
-    tdColor: '#0f1218',
+    thColor: '#151518',
+    thTextColor: '#a3a3ae',
+    tdColor: '#19191d',
     tdColorHover: 'rgba(255, 255, 255, 0.03)',
     borderColor: 'rgba(255, 255, 255, 0.06)',
     thFontWeight: '600',
@@ -90,25 +69,25 @@ const themeOverrides = {
     color: '#0e1118',
     colorFocus: '#0e1118',
     border: '1px solid rgba(255, 255, 255, 0.11)',
-    borderHover: '1px solid rgba(110, 168, 255, 0.45)',
-    borderFocus: '1px solid rgba(110, 168, 255, 0.65)',
-    boxShadowFocus: '0 0 0 2px rgba(110, 168, 255, 0.14)',
+    borderHover: '1px solid rgba(157, 149, 255, 0.45)',
+    borderFocus: '1px solid rgba(157, 149, 255, 0.65)',
+    boxShadowFocus: '0 0 0 2px rgba(157, 149, 255, 0.14)',
     borderRadius: '8px',
   },
   Drawer: {
-    color: '#0f1218',
+    color: '#19191d',
     headerBorderBottom: '1px solid rgba(255, 255, 255, 0.07)',
   },
   Modal: {
-    color: '#12151d',
+    color: '#1e1e22',
   },
   Pagination: {
     itemColor: 'transparent',
     itemColorHover: 'rgba(255, 255, 255, 0.06)',
-    itemColorActive: 'rgba(110, 168, 255, 0.18)',
-    itemColorActiveHover: 'rgba(110, 168, 255, 0.24)',
+    itemColorActive: 'rgba(157, 149, 255, 0.18)',
+    itemColorActiveHover: 'rgba(157, 149, 255, 0.24)',
     itemBorder: '1px solid rgba(255, 255, 255, 0.09)',
-    itemBorderActive: '1px solid rgba(110, 168, 255, 0.5)',
+    itemBorderActive: '1px solid rgba(157, 149, 255, 0.5)',
     itemTextColor: '#c3cad6',
     itemTextColorActive: '#e8ecf4',
   },
@@ -132,12 +111,19 @@ function onKeydown(e) {
     if (userOpen.value) { userOpen.value = false; return }
     if (mobileOpen.value) { mobileOpen.value = false; return }
   }
+  if (e.isComposing || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    if (!e.repeat) commands.value.open()
+    return
+  }
   if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const t = e.target
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
     if (typing) return
     e.preventDefault()
-    if (searchEl.value) {
+    if (!searchEl.value?.offsetWidth) commands.value.open()
+    else {
       const input = searchEl.value.querySelector ? searchEl.value.querySelector('input') : searchEl.value
       if (input && input.focus) input.focus()
     }
@@ -148,7 +134,8 @@ function goSearch() {
   const q = quickSearch.value.trim()
   if (!q) return
   router.push({ name: 'admin-resources', query: { q } })
-  if (searchEl.value && searchEl.value.blur) searchEl.value.blur()
+  searchEl.value?.querySelector('input')?.blur()
+  quickSearch.value = ''
 }
 
 async function doLogout() {
@@ -183,13 +170,14 @@ onBeforeUnmount(() => {
 <template>
   <n-config-provider :theme="darkTheme" :theme-overrides="themeOverrides" :locale="zhCN" :date-locale="dateZhCN">
     <div class="app-admin">
+      <CommandMenu ref="commands" :groups="groups" />
       <div class="ad-shell">
         <aside class="ad-sidebar">
           <router-link class="ad-brand" to="/admin/overview">
-            <span class="ad-brand-mark"><AppIcon name="sliders" size="sm" /></span>
+            <img width="27" height="27" src="@/assets/mark.svg" alt="" />
             <span class="ad-brand-copy">
-              <span class="ad-brand-name">媒体管理中心</span>
-              <span class="ad-brand-sub">MEDIA ADMIN</span>
+              <span class="ad-brand-name">EmbyNext</span>
+              <span class="ad-brand-sub">管理控制台</span>
             </span>
           </router-link>
 
@@ -211,10 +199,10 @@ onBeforeUnmount(() => {
 
           <div class="ad-sidebar-foot">
             <div class="ad-env">
-              <span class="ad-status-dot" />
+              <AppIcon name="database" size="sm" />
               <div class="ad-env-copy">
-                <span class="ad-env-title">服务在线</span>
-                <span class="ad-env-sub">{{ serverName }} · 本地索引</span>
+                <span class="ad-env-title">索引服务</span>
+                <span class="ad-env-sub">{{ serverName }}</span>
               </div>
             </div>
             <router-link class="ad-back-media" to="/">
@@ -234,12 +222,15 @@ onBeforeUnmount(() => {
               <span class="ad-crumb-title">{{ pageTitle }}</span>
             </div>
             <div class="ad-topbar-right">
+              <button class="ad-command" type="button" aria-label="快速跳转和搜索" @click="commands.open()">
+                <AppIcon name="grid" size="sm" /> <span>快速跳转</span> <kbd>Ctrl K</kbd>
+              </button>
               <form ref="searchEl" class="ad-quick-search" role="search" @submit.prevent="goSearch">
                 <AppIcon name="search" size="sm" />
                 <input
                   v-model="quickSearch"
                   type="search"
-                  placeholder="搜索媒体资源标题 / 番号 / 演员"
+                  placeholder="搜索媒体资源"
                   aria-label="搜索媒体资源"
                   autocomplete="off"
                 />
@@ -274,11 +265,7 @@ onBeforeUnmount(() => {
           </header>
 
           <main class="ad-content">
-            <router-view v-slot="{ Component }">
-              <Transition name="ad-fade" mode="out-in">
-                <component :is="Component" :key="route.name" />
-              </Transition>
-            </router-view>
+            <router-view />
           </main>
         </div>
       </div>
@@ -290,10 +277,10 @@ onBeforeUnmount(() => {
         <aside v-if="mobileOpen" class="ad-mobile-nav" aria-label="后台移动导航">
           <div class="ad-mobile-head">
             <router-link class="ad-brand" to="/admin/overview" @click="mobileOpen = false">
-              <span class="ad-brand-mark"><AppIcon name="sliders" size="sm" /></span>
+              <img width="27" height="27" src="@/assets/mark.svg" alt="" />
               <span class="ad-brand-copy">
-                <span class="ad-brand-name">媒体管理中心</span>
-                <span class="ad-brand-sub">MEDIA ADMIN</span>
+                <span class="ad-brand-name">EmbyNext</span>
+                <span class="ad-brand-sub">管理控制台</span>
               </span>
             </router-link>
             <button class="ad-icon-btn" type="button" aria-label="关闭导航" @click="mobileOpen = false">

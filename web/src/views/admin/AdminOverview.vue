@@ -12,6 +12,8 @@ const status = ref(null)
 const starting = ref(false)
 let pollTimer = null
 let wasRunning = false
+let disposed = false
+let request
 
 const s = computed(() => (status.value && status.value.stats) || {})
 const mem = computed(() => (status.value && status.value.memory) || {})
@@ -26,30 +28,32 @@ const uptime = computed(() => {
   return `${Math.floor(sec / 60)} 分钟`
 })
 
-const tiles = computed(() => [
-  { label: '影片', value: fmtNum(s.value.movies), hint: '部已索引', accent: true },
-  { label: '版本', value: fmtNum(s.value.versions), hint: '个版本记录' },
-  { label: '资源', value: fmtNum(s.value.resources), hint: '份资源' },
-  { label: 'STRM 文件', value: fmtNum(s.value.files), hint: '个索引文件' },
-  { label: 'CD 分段资源', value: fmtNum(s.value.segmentedResources), hint: '份分段资源' },
-  { label: '分段异常', value: fmtNum(s.value.segmentedAnomalies), hint: '项待核对', warn: anomaliesCount.value > 0 },
-  { label: '缺海报', value: fmtNum(s.value.missingPoster), hint: '部影片', warn: Number(s.value.missingPoster) > 0 },
-  { label: '缺 NFO', value: fmtNum(s.value.missingNfo), hint: '部影片' },
-  { label: '图片缓存', value: fmtBytes(status.value && status.value.cacheBytes), hint: `${status.value ? status.value.cacheFiles : 0} 文件 / 上限 ${fmtBytes(status.value && status.value.cacheLimitBytes)}` },
-  { label: '内存占用', value: fmtBytes(mem.value.allocBytes), hint: `堆 ${fmtBytes(mem.value.heapInuseBytes)} · 软限制 ${fmtBytes(mem.value.memLimitBytes)}` },
-  { label: '协程', value: fmtNum(status.value && status.value.goroutines), hint: `WebSocket ${status.value ? status.value.wsConnections : 0}` },
-  { label: '兼容缺失', value: fmtNum(status.value && status.value.compatMisses), hint: '条客户端请求记录', warn: missesCount.value > 0 },
+const metrics = computed(() => [
+  ['影片', s.value.movies, 'film', 'resources'],
+  ['版本', s.value.versions, 'layers', 'resources'],
+  ['资源', s.value.resources, 'database', 'resources'],
+  ['STRM 文件', s.value.files, 'hardDrive', 'files'],
 ])
+
+const coverage = computed(() => [
+  ['海报', s.value.missingPoster],
+  ['NFO 文件', s.value.missingNfo],
+].map(([label, missing]) => {
+  const total = Number(s.value.movies || 0)
+  return { label, missing, percent: total ? Math.max(0, (total - missing) / total * 100) : 0 }
+}))
 
 const kv = computed(() => [
   ['扫描状态', running.value ? '扫描进行中' : '空闲'],
   ['运行时长', uptime.value],
   ['服务版本', (status.value && status.value.version) || '-'],
   ['WebSocket 连接', fmtNum(status.value && status.value.wsConnections)],
-  ['图片缓存', `${status.value ? status.value.cacheFiles : 0} 文件 · ${fmtBytes(status.value && status.value.cacheBytes)}`],
+  ['图片缓存', `${fmtNum(status.value?.cacheFiles)} 文件 · ${fmtBytes(status.value && status.value.cacheBytes)}`],
   ['内存分配', fmtBytes(mem.value.allocBytes)],
   ['堆占用', fmtBytes(mem.value.heapInuseBytes)],
   ['内存软限制', fmtBytes(mem.value.memLimitBytes)],
+  ['协程', fmtNum(status.value && status.value.goroutines)],
+  ['缓存上限', fmtBytes(status.value && status.value.cacheLimitBytes)],
   ['服务时间', fmtTime(status.value && status.value.time)],
   ['服务器 ID', (status.value && status.value.serverId) || '-'],
 ])
@@ -66,6 +70,7 @@ function runDuration(run) {
 
 function schedulePoll() {
   clearTimeout(pollTimer)
+  if (disposed || document.hidden) return
   if (running.value) {
     wasRunning = true
     pollTimer = setTimeout(async () => {
@@ -78,16 +83,24 @@ function schedulePoll() {
 }
 
 async function load(silent = false) {
+  if (disposed) return
+  clearTimeout(pollTimer)
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
   if (!silent) loading.value = true
   try {
-    status.value = await api('/EmbyNext/Admin/Status')
+    status.value = await api('/EmbyNext/Admin/Status', { signal })
     loadError.value = ''
   } catch (err) {
+    if (signal.aborted) return
     if (err && !err.handled) toastError(err)
     loadError.value = (err && err.message) || '加载失败'
   } finally {
-    loading.value = false
-    schedulePoll()
+    if (!signal.aborted) {
+      loading.value = false
+      schedulePoll()
+    }
   }
 }
 
@@ -111,19 +124,30 @@ async function triggerScan() {
   }
 }
 
-onMounted(() => load())
-onBeforeUnmount(() => clearTimeout(pollTimer))
+function visibilityChanged() {
+  clearTimeout(pollTimer)
+  if (!document.hidden && (running.value || wasRunning)) load(true)
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  load()
+})
+onBeforeUnmount(() => {
+  disposed = true
+  request?.abort()
+  clearTimeout(pollTimer)
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
 </script>
 
 <template>
   <div class="ad-page">
     <header class="ad-page-head">
       <div>
-        <h1>概览</h1>
-        <p v-if="status">
-          服务 ID <span class="mono">{{ status.serverId }}</span> · 版本 {{ status.version }} · 已运行 {{ uptime }}
-        </p>
-        <p v-else>掌握索引、扫描与运行状态</p>
+        <h1>服务概览</h1>
+        <p v-if="status">{{ status.version }} · 已运行 {{ uptime }}</p>
+        <p v-else>媒体索引与运行状态</p>
       </div>
       <div class="ad-head-actions">
         <button class="ad-btn primary" type="button" :disabled="running || starting" @click="triggerScan">
@@ -171,13 +195,29 @@ onBeforeUnmount(() => clearTimeout(pollTimer))
         </router-link>
       </div>
 
-      <div class="ad-stat-grid">
-        <div v-for="t in tiles" :key="t.label" class="ad-stat" :class="{ accent: t.accent, warn: t.warn }">
-          <div class="ad-stat-label">{{ t.label }}</div>
-          <div class="ad-stat-value">{{ loading && !status ? '—' : t.value }}</div>
-          <div class="ad-stat-hint">{{ t.hint }}</div>
-        </div>
+      <div class="ad-metrics">
+        <router-link v-for="[label, value, icon, path] in metrics" :key="label" :to="'/admin/' + path">
+          <span><AppIcon :name="icon" size="sm" /> {{ label }} <AppIcon name="chevronRight" size="sm" /></span>
+          <strong>{{ loading && !status ? '—' : fmtNum(value) }}</strong>
+        </router-link>
       </div>
+      <section class="ad-panel ad-quality">
+        <div class="ad-panel-head">
+          <h2><AppIcon name="layers" size="sm" /> 索引质量</h2>
+          <router-link class="ad-link" to="/admin/metadata">维护元数据 <AppIcon name="arrowRight" size="sm" /></router-link>
+        </div>
+        <div class="ad-coverage">
+          <div v-for="row in coverage" :key="row.label">
+            <p>{{ row.label }}覆盖率 <strong>{{ s.movies ? row.percent.toFixed(1) + '%' : '—' }}</strong></p>
+            <div class="ad-meter"><div class="ad-meter-fill" :style="{ width: row.percent + '%' }" /></div>
+            <span>缺少 {{ row.label }} 的影片 {{ fmtNum(row.missing) }} 部</span>
+          </div>
+          <div>
+            <p>CD 分段资源 <strong>{{ fmtNum(s.segmentedResources) }} 份</strong></p>
+            <router-link to="/admin/issues" class="ad-link">分段异常 {{ fmtNum(anomaliesCount) }} 项 · 兼容缺失 {{ fmtNum(missesCount) }} 条</router-link>
+          </div>
+        </div>
+      </section>
 
       <div class="ad-overview-grid">
         <section class="ad-panel">

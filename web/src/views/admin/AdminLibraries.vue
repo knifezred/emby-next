@@ -67,6 +67,7 @@ onMounted(load)
       <n-data-table
         :columns="columns"
         :data="libraries"
+        :pagination="libraries.length > 40 ? { pageSize: 40, pageSlot: 5 } : false"
         :loading="loading"
         :bordered="false"
         :single-line="true"

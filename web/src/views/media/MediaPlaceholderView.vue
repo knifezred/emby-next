@@ -1,4 +1,5 @@
 <script setup>
+import '@/styles/media.css'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppIcon from '@/components/common/AppIcon.vue'

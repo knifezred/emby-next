@@ -1,13 +1,13 @@
 <script setup>
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { NDataTable, NInput, NModal } from 'naive-ui'
+import { NDataTable, NInput, NModal, NPagination } from 'naive-ui'
 import { api, movieQuery } from '@/api/client'
 import { toast, toastError } from '@/stores/toast'
 import { fmtNum } from '@/utils/format'
-import { pager, personKindLabel } from '@/utils/labels'
+import { useAdminTable } from '@/composables/usePagedList'
+import { personKindLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
 
-const PAGE_SIZE = 50
 const tab = ref('people')
 
 /* ---------- People ---------- */
@@ -15,11 +15,6 @@ const search = ref('')
 const kind = ref('')
 const sortBy = ref('movies')
 const order = ref('Descending')
-const page = ref(1)
-const total = ref(0)
-const rows = ref([])
-const loading = ref(false)
-const peopleError = ref('')
 
 const kindOptions = [
   { label: '全部类型', value: '' },
@@ -34,55 +29,12 @@ const sortOptions = [
   { label: '按 ID', value: 'id' },
 ]
 
-let peopleSeq = 0
-let debounceTimer = null
-
-const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-
-async function loadPeople() {
-  const mySeq = ++peopleSeq
-  loading.value = true
-  peopleError.value = ''
-  try {
-    const qs = movieQuery({
-      Q: search.value.trim(),
-      Kind: kind.value,
-      SortBy: sortBy.value,
-      SortOrder: order.value,
-      StartIndex: (page.value - 1) * PAGE_SIZE,
-      Limit: PAGE_SIZE,
-    })
-    const res = await api(`/EmbyNext/Admin/People?${qs}`)
-    if (mySeq !== peopleSeq) return
-    rows.value = (res && res.items) || []
-    total.value = (res && res.totalRecordCount) || 0
-  } catch (err) {
-    if (mySeq !== peopleSeq) return
-    if (err && !err.handled) toastError(err)
-    peopleError.value = (err && err.message) || '加载失败'
-    rows.value = []
-    total.value = 0
-  } finally {
-    if (mySeq === peopleSeq) loading.value = false
-  }
-}
-
-watch(search, () => {
-  clearTimeout(debounceTimer)
-  page.value = 1
-  debounceTimer = setTimeout(loadPeople, 300)
-})
-watch([kind, sortBy, order], () => {
-  page.value = 1
-  loadPeople()
-})
-
-function onPage(p) {
-  if (p === page.value) return
-  page.value = p
-  loadPeople()
-}
+const {
+  page, total, totalPages, rows, loading, pagination, onPage,
+  load: loadPeople, loadError: peopleError,
+} = useAdminTable('People', search, [kind, sortBy, order], () => ({
+  Kind: kind.value, SortBy: sortBy.value, SortOrder: order.value,
+}))
 
 function toggleOrder() {
   order.value = order.value === 'Ascending' ? 'Descending' : 'Ascending'
@@ -145,11 +97,18 @@ const facetsError = ref('')
 const facetFilter = ref('')
 let facetsSeq = 0
 
+const facetPage = ref(1)
+const facetSize = 48
+watch([tab, facetFilter], () => { facetPage.value = 1 })
 const facetItems = computed(() => {
   const src = tab.value === 'genres' ? (facets.value.genres || []) : (facets.value.tags || [])
   const q = facetFilter.value.trim().toLowerCase()
   if (!q) return src
   return src.filter((it) => String(it.name || '').toLowerCase().includes(q))
+})
+
+watch(facetItems, items => {
+  facetPage.value = Math.min(facetPage.value, Math.max(1, Math.ceil(items.length / facetSize)))
 })
 
 async function loadFacets() {
@@ -355,15 +314,10 @@ async function submitDialog() {
   }
 }
 
-onMounted(() => {
-  loadPeople()
-  loadFacets()
-})
+onMounted(loadFacets)
 
 onBeforeUnmount(() => {
-  clearTimeout(debounceTimer)
   clearTimeout(mergeTimer)
-  peopleSeq++
   facetsSeq++
   mergeSeq++
 })
@@ -442,6 +396,9 @@ onBeforeUnmount(() => {
           :data="rows"
           :loading="loading"
           :pagination="pagination"
+          virtual-scroll
+          :min-row-height="50"
+          max-height="max(320px, calc(100dvh - 340px))"
           :row-key="(row) => row.id"
           remote
           :bordered="false"
@@ -490,7 +447,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-else class="ad-facet-grid">
-        <article v-for="it in facetItems" :key="it.name" class="ad-facet-card">
+        <article v-for="it in facetItems.slice((facetPage - 1) * facetSize, facetPage * facetSize)" :key="it.name" class="ad-facet-card">
           <div class="ad-facet-main">
             <span class="ad-facet-name">{{ it.name }}</span>
             <span class="ad-facet-count mono">{{ fmtNum(it.count) }} 部</span>
@@ -501,6 +458,9 @@ onBeforeUnmount(() => {
           </div>
         </article>
       </div>
+
+      <n-pagination v-if="facetItems.length > facetSize" v-model:page="facetPage" :page-size="facetSize"
+        :item-count="facetItems.length" :page-slot="5" size="small" />
 
       <div class="ad-note">
         <AppIcon name="info" size="sm" />

@@ -1,4 +1,5 @@
 <script setup>
+import '@/styles/media.css'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isAdmin, logout, session } from '@/api/client'
@@ -54,7 +55,8 @@ function onKeydown(e) {
     if (userMenuOpen.value) { userMenuOpen.value = false; return }
     if (mobileOpen.value) { mobileOpen.value = false; return }
   }
-  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (e.isComposing || e.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return
+  if ((e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
     const t = e.target
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
     if (typing) return
@@ -83,6 +85,7 @@ function openSearchOverlay() {
 function submitOverlay() {
   const q = overlayTerm.value.trim()
   if (!q) return
+  searchTerm.value = q
   searchOpen.value = false
   router.push({ name: 'search', query: { q } })
 }
@@ -95,12 +98,13 @@ async function doLogout() {
 }
 
 watch(() => route.fullPath, () => {
+  searchTerm.value = route.name === 'search' ? String(route.query.q || '') : ''
   mobileOpen.value = false
   userMenuOpen.value = false
   searchOpen.value = false
-})
+}, { immediate: true })
 
-watch(mobileOpen, (open) => {
+watch(() => mobileOpen.value || searchOpen.value, (open) => {
   if (typeof document === 'undefined') return
   document.body.style.overflow = open ? 'hidden' : ''
 })
@@ -125,10 +129,10 @@ onBeforeUnmount(() => {
     <header class="mc-nav" :class="{ scrolled: scrolled, open: mobileOpen }">
       <div class="mc-nav-inner">
         <router-link class="mc-brand" to="/" aria-label="返回首页">
-          <span class="mc-logo"><AppIcon name="play" size="sm" /></span>
+          <img class="mc-logo" src="@/assets/mark.svg" alt="" />
           <span class="mc-brand-copy">
             <span class="mc-brand-name">{{ serverName }}</span>
-            <span class="mc-brand-sub">影视媒体中心</span>
+
           </span>
         </router-link>
 
@@ -149,7 +153,7 @@ onBeforeUnmount(() => {
               ref="searchInput"
               v-model="searchTerm"
               type="search"
-              placeholder="搜索标题 / 番号 / 演员"
+              placeholder="搜索影片、演员、标签"
               aria-label="搜索影片"
               autocomplete="off"
             />
@@ -162,6 +166,7 @@ onBeforeUnmount(() => {
           <div ref="userMenuEl" class="mc-user">
             <button
               class="mc-user-btn"
+              :aria-label="userName + ' 的账号菜单'"
               type="button"
               aria-haspopup="menu"
               :aria-expanded="userMenuOpen"
@@ -211,10 +216,10 @@ onBeforeUnmount(() => {
       <aside v-if="mobileOpen" class="mc-mobile-nav" aria-label="移动端导航">
         <div class="mc-mobile-head">
           <router-link class="mc-brand" to="/" @click="mobileOpen = false">
-            <span class="mc-logo"><AppIcon name="play" size="sm" /></span>
+            <img class="mc-logo" src="@/assets/mark.svg" alt="" />
             <span class="mc-brand-copy">
               <span class="mc-brand-name">{{ serverName }}</span>
-              <span class="mc-brand-sub">影视媒体中心</span>
+
             </span>
           </router-link>
           <button class="mc-icon-btn" type="button" aria-label="关闭导航" @click="mobileOpen = false">
@@ -247,9 +252,7 @@ onBeforeUnmount(() => {
 
     <main class="mc-main">
       <router-view v-slot="{ Component }">
-        <Transition name="view-fade" mode="out-in">
-          <component :is="Component" :key="route.fullPath" />
-        </Transition>
+        <component :is="Component" :key="route.path" />
       </router-view>
     </main>
 
@@ -262,7 +265,7 @@ onBeforeUnmount(() => {
               ref="overlayInput"
               v-model="overlayTerm"
               type="search"
-              placeholder="搜索标题 / 番号 / 演员"
+              placeholder="搜索影片、演员、标签"
               aria-label="搜索影片"
               autocomplete="off"
             />

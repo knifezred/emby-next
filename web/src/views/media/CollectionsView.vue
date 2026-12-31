@@ -1,16 +1,18 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { api } from '@/api/client'
+import { computed, reactive, ref } from 'vue'
+import { api, movieQuery } from '@/api/client'
 import { toast, toastError } from '@/stores/toast'
 import { fmtDate, fmtNum } from '@/utils/format'
 import AppIcon from '@/components/common/AppIcon.vue'
 import AppModal from '@/components/common/AppModal.vue'
+import PageControls from '@/components/media/PageControls.vue'
+import { usePagedList } from '@/composables/usePagedList'
 
-const router = useRouter()
-const loading = ref(true)
-const loadError = ref('')
-const collections = ref([])
+const search = ref('')
+const { rows: collections, load, loading, loadError, page, totalPages, onPage } = usePagedList(
+  (paging, signal) => api('/Collections?' + movieQuery({ ...paging, SearchTerm: search.value.trim() }), { signal }),
+  { size: 36, search },
+)
 const modal = reactive({ open: false, type: '', target: null, value: '', busy: false })
 
 const modalTitle = computed(() => ({ create: '新建合集', rename: '重命名合集', delete: '删除合集' }[modal.type] || ''))
@@ -23,20 +25,6 @@ const modalDesc = computed(() => {
   return ''
 })
 const modalConfirm = computed(() => ({ create: '创建', rename: '保存', delete: '删除' }[modal.type] || '确定'))
-
-async function load() {
-  loading.value = true
-  loadError.value = ''
-  try {
-    const data = await api('/Collections?Limit=200')
-    collections.value = (data && data.Items) || []
-  } catch (err) {
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
-  } finally {
-    loading.value = false
-  }
-}
 
 function openModal(type, target = null) {
   modal.type = type
@@ -88,7 +76,6 @@ async function submitModal() {
   }
 }
 
-onMounted(load)
 </script>
 
 <template>
@@ -105,6 +92,11 @@ onMounted(load)
         </button>
       </div>
     </header>
+
+    <div class="mc-inline-search mc-collection-search">
+      <AppIcon name="search" size="sm" />
+      <input v-model="search" type="search" placeholder="搜索合集" aria-label="搜索合集" />
+    </div>
 
     <div v-if="loading" class="mc-poster-grid" aria-hidden="true">
       <div v-for="i in 6" :key="i" class="mc-skeleton-card">
@@ -123,7 +115,7 @@ onMounted(load)
 
     <div v-else-if="!collections.length" class="mc-empty">
       <div class="mc-empty-icon"><AppIcon name="layers" size="lg" /></div>
-      <div class="mc-empty-title">还没有合集</div>
+      <div class="mc-empty-title">{{ search ? '没有匹配的合集' : '还没有合集' }}</div>
       <div class="mc-empty-desc">创建第一个合集，把喜欢的影片整理成主题片单。</div>
       <button class="mc-btn primary" type="button" @click="openModal('create')">
         <AppIcon name="plus" size="sm" /> 新建合集
@@ -154,6 +146,8 @@ onMounted(load)
         </div>
       </article>
     </div>
+
+    <PageControls :page="page" :pages="totalPages" :loading="loading" @page="onPage" />
 
     <AppModal
       :open="modal.open"

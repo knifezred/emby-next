@@ -52,11 +52,12 @@ Web 后台入口：`http://<host>:8097/#/admin/overview`（管理员头像菜单
 cd web
 npm ci
 npm run dev     # Vite 开发服务器 :5173，接口代理到 :8097
-npm test        # Vitest：路由守卫、搜索竞态、跨端状态同步
+npm test        # Vitest 覆盖路由、搜索竞态、跨端同步与大列表窗口
 npm run build   # 输出到 internal/webui/static（构建产物已提交，go build 直接可用）
 ```
 
-- 影视媒体中心使用自研影视组件与沉浸式主题；媒体管理中心使用独立 `AdminLayout`、紧凑石墨灰主题与 Naive UI（DataTable / Modal / Drawer），且仅在进入 `#/admin/*` 时按需加载。
+- 影视媒体中心和管理控制台按路由分别加载布局和主题。前台按 `/` 聚焦搜索，后台按 `Ctrl+K` 或 `⌘K` 可跳转页面、查找影片和文件。
+- 海报墙和列表根据可视范围请求数据。筛选与排序保存在 URL 中，返回时恢复位置。前台可以跨页勾选，后台仅批量处理当前页明确选中的项目。详见[前端重构说明](docs/frontend-media-center.md)。
 - 两端共享同一 API 客户端、登录会话与 WebSocket；手写路由守卫拦截非管理员进入后台（服务端仍为最终权限边界）。
 - 修改 `web/src` 后需重新 `npm run build` 并提交 `internal/webui/static` 构建产物，保证 `go build` / Docker 构建不依赖 Node。
 
@@ -218,7 +219,7 @@ cd web && npm run build                # 重新生成内嵌静态资源
 EMBYNEXT_PERF=1 go test ./internal/emby -run TestBrowseSeventyThousandMovies -v -count=1   # 7 万条基准
 ```
 
-前端测试覆盖：路由守卫（未登录跳转、普通账号访问后台被拦截、安全 `next` 校验）、后台真实页面路由表、搜索请求竞态（旧响应不覆盖新结果）、收藏/已看列表跨设备 WebSocket 状态同步、演员目录与标签目录渲染及跳转。另 `internal/webui` 测试校验内嵌静态资源与 chunk 依赖完整（防止 `_` 开头 chunk 被 `go:embed` 遗漏）。CI 在 Ubuntu 与 Windows 双矩阵执行前端测试与构建、`go mod verify`、`go vet` 与全部 Go 测试。
+前端测试覆盖：路由守卫（未登录跳转、普通账号访问后台被拦截、安全 `next` 校验）、后台真实页面路由表、搜索请求竞态（旧响应不覆盖新结果）、收藏/已看列表跨设备 WebSocket 状态同步、演员目录与标签目录渲染及跳转、十万条结果的窗口边界、缓存淘汰后的选择保留与后台过滤竞态。另 `internal/webui` 测试校验内嵌静态资源与 chunk 依赖完整（防止 `_` 开头 chunk 被 `go:embed` 遗漏）。CI 在 Ubuntu 与 Windows 双矩阵执行前端测试与构建、`go mod verify`、`go vet` 与全部 Go 测试。
 
 测试覆盖：文件名归组全部用例、NFO 解析（空评分/演员外部 ID 隔离/容错）、增量扫描 ID 稳定性与异常保护、双前缀路由、登录（JSON/表单）、错误密码、注销后令牌失效、服务器 ID 重启不变、列表分页（7 条一页全量遍历无重复/无遗漏、大页 200 条不截断、稳定排序）、搜索、Latest 数组/空数组、Resume 空结构、Counts、详情与 MediaSources、资源扩展、图片与缺失状态、收藏/已看幂等与跨账号隔离、重扫保留状态、合集全生命周期（移出成员不删影片）、WebSocket 通知与未鉴权拒绝、兼容缺失记录。
 

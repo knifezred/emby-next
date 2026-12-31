@@ -108,6 +108,7 @@ onMounted(load)
         <n-data-table
           :columns="anomalyColumns"
           :data="anomalies"
+          :pagination="anomalies.length > 40 ? { pageSize: 40, pageSlot: 5 } : false"
           :loading="loading"
           :bordered="false"
           :single-line="true"
@@ -123,6 +124,7 @@ onMounted(load)
         <n-data-table
           :columns="missColumns"
           :data="misses"
+          :pagination="misses.length > 40 ? { pageSize: 40, pageSlot: 5 } : false"
           :loading="loading"
           :bordered="false"
           :single-line="true"

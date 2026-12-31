@@ -1,243 +1,192 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, currentUserId, imageURL } from '@/api/client'
+import { api, currentUserId, imageURL, isAdmin } from '@/api/client'
 import { on } from '@/stores/events'
 import { toastError } from '@/stores/toast'
 import { fmtNum, fmtRuntime } from '@/utils/format'
 import AppIcon from '@/components/common/AppIcon.vue'
 import PosterCard from '@/components/media/PosterCard.vue'
+import horizon from '@/assets/horizon.webp'
 
-const uid = computed(() => currentUserId.value)
 const loading = ref(true)
 const loadError = ref('')
 const views = ref([])
 const latest = ref([])
 const heroIndex = ref(0)
-const backdropError = ref(false)
-
-const libraries = computed(() => views.value.filter((v) => v.CollectionType !== 'boxsets'))
-const collectionsView = computed(() => views.value.find((v) => v.CollectionType === 'boxsets'))
-const totalMovies = computed(() => libraries.value.reduce((sum, v) => sum + Number(v.RecursiveItemCount || 0), 0))
-
+const imageFailed = ref(false)
+const saving = ref(false)
+const shelf = ref(null)
+const atStart = ref(true)
+const atEnd = ref(false)
+const libraries = computed(() => views.value.filter(v => v.CollectionType !== 'boxsets'))
+const total = computed(() => libraries.value.reduce((n, v) => n + Number(v.RecursiveItemCount || 0), 0))
 const featured = computed(() => {
-  const withBackdrop = latest.value.filter((it) => (it.BackdropImageTags || []).length > 0)
-  const list = withBackdrop.length ? withBackdrop : latest.value
-  return list.slice(0, 5)
+  const backdrops = latest.value.filter(it => it.BackdropImageTags?.length)
+  return (backdrops.length ? backdrops : latest.value).slice(0, 5)
 })
-const hero = computed(() => featured.value[Math.min(heroIndex.value, Math.max(featured.value.length - 1, 0))] || null)
-const heroHasBackdrop = computed(() => !!(hero.value && (hero.value.BackdropImageTags || []).length))
-const heroBackdrop = computed(() => (hero.value ? imageURL(hero.value.Id, 'Backdrop', 1600, 0) : ''))
-const heroFavorite = computed(() => !!(hero.value && hero.value.UserData && hero.value.UserData.IsFavorite))
-
-watch(heroIndex, () => { backdropError.value = false })
-
-async function toggleHeroFavorite() {
-  if (!hero.value) return
+const hero = computed(() => featured.value[heroIndex.value])
+const artwork = computed(() => {
   const item = hero.value
-  try {
-    const data = await api(`/Users/${uid.value}/FavoriteItems/${item.Id}`, { method: heroFavorite.value ? 'DELETE' : 'POST' })
-    item.UserData = { ...(item.UserData || {}), ...data }
-  } catch (err) { toastError(err) }
-}
-
-function heroMeta(item) {
+  if (imageFailed.value || !item) return horizon
+  if (item.BackdropImageTags?.length) return imageURL(item.Id, 'Backdrop', 1600, 0)
+  if (item.ImageTags?.Thumb) return imageURL(item.Id, 'Thumb', 1280)
+  if (item.ImageTags?.Primary) return imageURL(item.Id, 'Primary', 720)
+  return horizon
+})
+const portrait = computed(() => artwork.value !== horizon && !hero.value.BackdropImageTags?.length && !hero.value.ImageTags?.Thumb)
+const favorite = computed(() => !!hero.value?.UserData?.IsFavorite)
+const meta = computed(() => {
+  const item = hero.value
   if (!item) return []
-  const out = []
-  if (item.ProductionYear) out.push(String(item.ProductionYear))
-  if (item.PremiereDate) out.push(String(item.PremiereDate).slice(0, 10))
-  if (item.RunTimeTicks) out.push(fmtRuntime(item.RunTimeTicks))
-  if (item.CommunityRating) out.push(`★ ${Number(item.CommunityRating).toFixed(1)}`)
-  return out
-}
-
-let offUserData = null
-
-onMounted(async () => {
-  offUserData = on('user-data', (change) => {
-    const id = String(change.ItemId)
-    const item = latest.value.find((it) => String(it.Id) === id)
-    if (!item) return
-    if (!item.UserData) item.UserData = {}
-    if (typeof change.IsFavorite === 'boolean') item.UserData.IsFavorite = change.IsFavorite
-    if (typeof change.Played === 'boolean') item.UserData.Played = change.Played
-  })
-  try {
-    const [viewsRes, latestRes] = await Promise.all([
-      api(`/Users/${uid.value}/Views`),
-      api(`/Users/${uid.value}/Items/Latest?Limit=18&Fields=Overview`),
-    ])
-    views.value = (viewsRes && viewsRes.Items) || []
-    latest.value = Array.isArray(latestRes) ? latestRes : []
-  } catch (err) {
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
-  }
-  loading.value = false
+  return [item.ProductionYear || item.PremiereDate?.slice(0, 4),
+    item.RunTimeTicks && fmtRuntime(item.RunTimeTicks), item.Genres?.slice(0, 3).join(' / ')].filter(Boolean)
 })
 
-onBeforeUnmount(() => { if (offUserData) offUserData() })
+watch(hero, () => { imageFailed.value = false })
+function step(delta) {
+  heroIndex.value = (heroIndex.value + delta + featured.value.length) % featured.value.length
+}
+
+async function toggleFavorite() {
+  if (saving.value || !hero.value) return
+  const item = hero.value
+  saving.value = true
+  try {
+    const data = await api(`/Users/${currentUserId.value}/FavoriteItems/${item.Id}`, { method: favorite.value ? 'DELETE' : 'POST' })
+    item.UserData = { ...item.UserData, ...data }
+  } catch (err) { toastError(err) }
+  finally { saving.value = false }
+}
+
+function measureShelf() {
+  const el = shelf.value
+  if (!el) return
+  atStart.value = el.scrollLeft < 2
+  atEnd.value = el.scrollWidth - el.scrollLeft - el.clientWidth < 2
+}
+function slide(direction) {
+  shelf.value.scrollBy({ left: direction * shelf.value.clientWidth * 0.9 })
+}
+
+const request = new AbortController()
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  const prefix = '/Users/' + currentUserId.value
+  const options = { signal: request.signal }
+  try {
+    const [libraryData, recent] = await Promise.all([
+      api(prefix + '/Views', options),
+      api(prefix + '/Items/Latest?Limit=18&Fields=Overview', options),
+    ])
+    views.value = libraryData?.Items || []
+    latest.value = Array.isArray(recent) ? recent : []
+  } catch (err) {
+    if (!request.signal.aborted) loadError.value = err.message || '加载失败'
+  } finally { loading.value = false }
+}
+
+const unsubscribe = on('user-data', change => {
+  const item = latest.value.find(it => String(it.Id) === String(change.ItemId))
+  if (item) item.UserData = { ...item.UserData, ...change }
+})
+watch(shelf, measureShelf, { flush: 'post' })
+onMounted(() => {
+  load()
+  window.addEventListener('resize', measureShelf)
+})
+onBeforeUnmount(() => {
+  request.abort()
+  unsubscribe()
+  window.removeEventListener('resize', measureShelf)
+})
 </script>
 
 <template>
   <div class="home-page">
-    <div v-if="loading" class="mc-hero mc-hero-skeleton">
-      <div class="mc-hero-inner">
-        <div class="mc-hero-copy">
-          <div class="mc-skeleton-line w120" />
-          <div class="mc-skeleton-title" />
-          <div class="mc-skeleton-line" />
-          <div class="mc-skeleton-line short" />
+    <section class="spotlight" aria-label="精选影片">
+      <Transition name="hero-fade">
+        <img v-if="!loading" :key="artwork" class="spotlight-art" :class="{ portrait }"
+          :src="artwork" fetchpriority="high" alt="" @error="imageFailed = true" />
+      </Transition>
+      <div class="spotlight-content">
+        <div v-if="loading" class="spotlight-copy" aria-label="正在载入">
+          <div class="mc-skeleton-line w120" /><div class="mc-skeleton-title" /><div class="mc-skeleton-line" />
         </div>
-      </div>
-    </div>
-
-    <section v-else-if="hero" class="mc-hero">
-      <div class="mc-hero-bg">
-        <Transition name="hero-fade">
-          <img
-            v-if="heroHasBackdrop && !backdropError"
-            :key="hero.Id"
-            class="mc-hero-img"
-            :src="heroBackdrop"
-            alt=""
-            decoding="async"
-            @error="backdropError = true"
-          />
-        </Transition>
-        <div class="mc-hero-vignette" />
-        <div class="mc-hero-glow" />
-      </div>
-      <div class="mc-hero-inner">
-        <div class="mc-hero-copy">
-          <div class="mc-hero-eyebrow"><span class="mc-live-dot" /> 最近入库 · 精选</div>
-          <Transition name="hero-fade" mode="out-in">
-            <div :key="hero.Id">
-              <h1 class="mc-hero-title">{{ hero.Name }}</h1>
-              <div class="mc-hero-meta">
-                <span v-for="(m, i) in heroMeta(hero)" :key="i" class="mc-meta-pill">{{ m }}</span>
-                <span v-for="g in (hero.Genres || []).slice(0, 3)" :key="g" class="mc-meta-pill ghost">{{ g }}</span>
-              </div>
-              <p v-if="hero.Overview" class="mc-hero-overview">{{ hero.Overview }}</p>
-            </div>
-          </Transition>
-          <div class="mc-hero-actions">
-            <router-link class="mc-btn primary lg" :to="`/item/${hero.Id}`">
-              <AppIcon name="play" size="sm" /> 查看详情
-            </router-link>
-            <button class="mc-btn glass lg" :class="{ active: heroFavorite }" type="button" @click="toggleHeroFavorite">
-              <AppIcon name="heart" size="sm" /> {{ heroFavorite ? '已收藏' : '收藏' }}
-            </button>
-            <router-link class="mc-btn ghost lg" to="/movies">
-              浏览全部电影 <AppIcon name="arrowRight" size="sm" />
-            </router-link>
+        <div v-else-if="hero" :key="hero.Id" class="spotlight-copy" aria-live="polite">
+          <div class="spotlight-kicker">入库精选</div>
+          <h1 :title="hero.Name">{{ hero.Name }}</h1>
+          <div v-if="hero.CommunityRating || meta.length" class="spotlight-meta">
+            <strong v-if="hero.CommunityRating"><AppIcon name="star" size="sm" /> {{ Number(hero.CommunityRating).toFixed(1) }}</strong>
+            <span v-for="value in meta" :key="value">{{ value }}</span>
           </div>
-        </div>
-
-        <aside v-if="featured.length > 1 || libraries.length" class="mc-hero-side">
-          <div v-if="featured.length > 1" class="mc-hero-picks" aria-label="精选影片">
-            <button
-              v-for="(it, i) in featured"
-              :key="it.Id"
-              class="mc-hero-pick"
-              :class="{ active: i === heroIndex }"
-              type="button"
-              :aria-label="`切换到 ${it.Name}`"
-              @click="heroIndex = i"
-            >
-              <span class="mc-hero-pick-bar" />
-              <span class="mc-hero-pick-text">
-                <span class="mc-hero-pick-name">{{ it.Name }}</span>
-                <span class="mc-hero-pick-sub">{{ it.ProductionYear || '' }}</span>
-              </span>
+          <p v-if="hero.Overview">{{ hero.Overview }}</p>
+          <div class="spotlight-actions">
+            <router-link class="mc-btn primary lg" :to="'/item/' + hero.Id">
+              <AppIcon name="info" /> 查看详情
+            </router-link>
+            <button class="mc-btn glass lg" :class="{ active: favorite }" :aria-pressed="favorite" :disabled="saving" @click="toggleFavorite">
+              <AppIcon name="heart" /> {{ favorite ? '已收藏' : '收藏' }}
             </button>
           </div>
-          <div class="mc-hero-stats">
-            <div class="mc-hero-stat">
-              <span class="num">{{ fmtNum(libraries.length) }}</span>
-              <span class="lbl">媒体库</span>
-            </div>
-            <div class="mc-hero-stat">
-              <span class="num">{{ fmtNum(totalMovies) }}</span>
-              <span class="lbl">部影片</span>
-            </div>
+        </div>
+        <div v-else class="spotlight-copy">
+          <h1>{{ loadError ? '无法加载媒体库' : '媒体库暂无影片' }}</h1>
+          <p>{{ loadError || (isAdmin ? '扫描媒体库后，你的影片会出现在这里。' : '请联系管理员添加影片。') }}</p>
+          <div class="spotlight-actions">
+            <button v-if="loadError" class="mc-btn primary lg" @click="load">重新加载</button>
+            <router-link v-else-if="isAdmin" class="mc-btn primary lg" to="/admin/scans">前往扫描任务 <AppIcon name="arrowRight" /></router-link>
           </div>
-        </aside>
+        </div>
+        <div v-if="featured.length > 1" class="spotlight-controls">
+          <div class="spotlight-pages">
+            <button v-for="(it, index) in featured" :key="it.Id" :aria-pressed="index === heroIndex"
+              :aria-label="'切换到 ' + it.Name" @click="heroIndex = index" />
+          </div>
+          <button class="mc-icon-btn bordered" aria-label="上一部精选" @click="step(-1)"><AppIcon name="chevronLeft" /></button>
+          <button class="mc-icon-btn bordered" aria-label="下一部精选" @click="step(1)"><AppIcon name="chevronRight" /></button>
+        </div>
       </div>
     </section>
 
     <div class="mc-page home-content">
-      <div v-if="loadError" class="mc-empty">
-        <div class="mc-empty-icon"><AppIcon name="alert" size="lg" /></div>
-        <div class="mc-empty-title">首页加载失败</div>
-        <div class="mc-empty-desc">{{ loadError }}</div>
-        <button class="mc-btn" type="button" @click="$router.go(0)">重新加载</button>
-      </div>
-
-      <template v-else>
-        <div v-if="!loading && !hero && !libraries.length" class="mc-empty">
-          <div class="mc-empty-icon"><AppIcon name="film" size="lg" /></div>
-          <div class="mc-empty-title">媒体库尚未索引影片</div>
-          <div class="mc-empty-desc">扫描媒体库后，影片海报、最近入库与合集会展示在这里。</div>
+      <section v-if="loading || latest.length" class="mc-section">
+        <div class="mc-section-head">
+          <router-link to="/movies?sort=DateCreated&order=Descending" class="shelf-title">
+            <h2>最近入库</h2><AppIcon name="chevronRight" />
+          </router-link>
+          <div v-if="!atStart || !atEnd" class="shelf-nav">
+            <button class="mc-icon-btn" :disabled="atStart" aria-label="向左浏览" @click="slide(-1)"><AppIcon name="chevronLeft" /></button>
+            <button class="mc-icon-btn" :disabled="atEnd" aria-label="向右浏览" @click="slide(1)"><AppIcon name="chevronRight" /></button>
+          </div>
         </div>
+        <div v-if="loading" class="poster-shelf" aria-hidden="true">
+          <div v-for="i in 8" :key="i" class="mc-skeleton-poster" />
+        </div>
+        <div v-else ref="shelf" class="poster-shelf" @scroll.passive="measureShelf">
+          <PosterCard v-for="item in latest" :key="item.Id" :item="item" />
+        </div>
+      </section>
 
-        <section v-if="libraries.length || collectionsView" class="mc-section">
-          <div class="mc-section-head">
-            <div>
-              <h2>我的媒体库</h2>
-              <p>按目录整理的影片集合</p>
-            </div>
-          </div>
-          <div class="mc-library-grid">
-            <router-link
-              v-for="lib in libraries"
-              :key="lib.Id"
-              class="mc-library-card"
-              :to="`/library/${encodeURIComponent(lib.Id)}?name=${encodeURIComponent(lib.Name)}`"
-            >
-              <span class="mc-library-icon"><AppIcon name="film" /></span>
-              <span class="mc-library-copy">
-                <span class="mc-library-name">{{ lib.Name }}</span>
-                <span class="mc-library-meta">{{ fmtNum(lib.RecursiveItemCount) }} 部影片</span>
-              </span>
-              <AppIcon name="chevronRight" size="sm" class="mc-library-arrow" />
-            </router-link>
-            <router-link v-if="collectionsView" class="mc-library-card" to="/collections">
-              <span class="mc-library-icon alt"><AppIcon name="layers" /></span>
-              <span class="mc-library-copy">
-                <span class="mc-library-name">{{ collectionsView.Name || '合集' }}</span>
-                <span class="mc-library-meta">{{ fmtNum(collectionsView.ChildCount) }} 个合集</span>
-              </span>
-              <AppIcon name="chevronRight" size="sm" class="mc-library-arrow" />
-            </router-link>
-          </div>
-        </section>
-
-        <section v-if="loading" class="mc-section">
-          <div class="mc-section-head">
-            <div><h2>最近入库</h2></div>
-          </div>
-          <div class="mc-poster-grid">
-            <div v-for="i in 6" :key="i" class="mc-skeleton-card">
-              <div class="mc-skeleton-poster" />
-              <div class="mc-skeleton-line" />
-              <div class="mc-skeleton-line short" />
-            </div>
-          </div>
-        </section>
-
-        <section v-else-if="latest.length" class="mc-section">
-          <div class="mc-section-head">
-            <div>
-              <h2>最近入库</h2>
-              <p>最新加入索引的影片</p>
-            </div>
-            <router-link class="mc-text-link" to="/movies">查看全部 <AppIcon name="arrowRight" size="sm" /></router-link>
-          </div>
-          <div class="mc-poster-grid">
-            <PosterCard v-for="item in latest" :key="item.Id" :item="item" />
-          </div>
-        </section>
-      </template>
+      <section v-if="views.length" class="mc-section">
+        <div class="mc-section-head">
+          <h2>我的媒体库</h2>
+          <router-link class="mc-text-link" to="/movies">全部 {{ fmtNum(total) }} 部影片 <AppIcon name="arrowRight" size="sm" /></router-link>
+        </div>
+        <div class="mc-library-grid">
+          <router-link v-for="lib in views" :key="lib.Id" class="mc-library-card"
+            :to="lib.CollectionType === 'boxsets' ? '/collections' : { name: 'library', params: { id: lib.Id }, query: { name: lib.Name } }">
+            <span class="mc-library-icon"><AppIcon :name="lib.CollectionType === 'boxsets' ? 'layers' : 'film'" /></span>
+            <span class="mc-library-copy">
+              <span class="mc-library-name">{{ lib.Name }}</span>
+              <span class="mc-library-meta">{{ lib.CollectionType === 'boxsets' ? fmtNum(lib.ChildCount) + ' 个合集' : fmtNum(lib.RecursiveItemCount) + ' 部影片' }}</span>
+            </span>
+            <AppIcon name="chevronRight" size="sm" class="mc-library-arrow" />
+          </router-link>
+        </div>
+      </section>
     </div>
   </div>
 </template>
+
+<style src="@/styles/home.css"></style>

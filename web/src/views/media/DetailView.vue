@@ -1,13 +1,16 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, currentUserId, imageURL } from '@/api/client'
+import { api, currentUserId, imageURL, movieQuery } from '@/api/client'
 import { on } from '@/stores/events'
 import { toast, toastError } from '@/stores/toast'
 import { fmtRuntime, fmtTime } from '@/utils/format'
 import AppIcon from '@/components/common/AppIcon.vue'
 import SideDrawer from '@/components/common/SideDrawer.vue'
 import PersonCard from '@/components/media/PersonCard.vue'
+import StillGallery from '@/components/media/StillGallery.vue'
+import PageControls from '@/components/media/PageControls.vue'
+import { usePagedList } from '@/composables/usePagedList'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,8 +20,20 @@ const movieId = computed(() => String(route.params.id))
 const loading = ref(true)
 const loadError = ref('')
 const item = ref(null)
-const res = ref(null)
-const allCollections = ref([])
+const res = shallowRef(null)
+const collectionSearch = ref('')
+const request = new AbortController()
+const memberNames = ref(new Map())
+const membershipError = ref('')
+const resourceError = ref('')
+const membershipLoading = ref(true)
+const {
+  rows: allCollections, page, totalPages, load: loadCollections, loading: collectionsLoading,
+  onPage, loadError: collectionsError,
+} = usePagedList(
+  (paging, signal) => api('/Collections?' + movieQuery({ ...paging, SearchTerm: collectionSearch.value.trim() }), { signal }),
+  { size: 40, search: collectionSearch, immediate: false },
+)
 const memberIds = ref(new Set())
 const drawerOpen = ref(false)
 const newCollectionName = ref('')
@@ -43,12 +58,22 @@ const people = computed(() => (item.value && item.value.People) || [])
 const genres = computed(() => (item.value && item.value.Genres) || [])
 const tags = computed(() => (item.value && item.value.Tags) || [])
 const providerIds = computed(() => Object.entries((item.value && item.value.ProviderIds) || {}).map(([k, v]) => `${k}:${v}`))
-const memberCollections = computed(() => allCollections.value.filter((c) => memberIds.value.has(String(c.Id))))
+function indexMemberNames(list) {
+  for (const c of list) {
+    if (memberIds.value.has(String(c.Id))) memberNames.value.set(String(c.Id), c)
+  }
+}
+
+const memberCollections = computed(() => Array.from(memberNames.value.values()).filter(c => memberIds.value.has(String(c.Id))))
+watch(allCollections, indexMemberNames)
+watch(drawerOpen, open => {
+  if (open && !allCollections.value.length) loadCollections()
+})
 const metaPills = computed(() => {
   const it = item.value
   if (!it) return []
   const out = []
-  if (it.ProductionYear) out.push(String(it.ProductionYear))
+  if (it.ProductionYear && !it.PremiereDate) out.push(String(it.ProductionYear))
   if (it.PremiereDate) out.push(String(it.PremiereDate).slice(0, 10))
   if (it.RunTimeTicks) out.push(fmtRuntime(it.RunTimeTicks))
   if (it.CommunityRating) out.push(`★ ${Number(it.CommunityRating).toFixed(1)}`)
@@ -57,30 +82,47 @@ const metaPills = computed(() => {
   return out
 })
 
+async function loadMembership(id) {
+  membershipLoading.value = true
+  membershipError.value = ''
+  try {
+    const result = await api('/EmbyNext/Items/' + id + '/Collections', { signal: request.signal })
+    memberIds.value = new Set((result.CollectionIds || []).map(String))
+    if (memberIds.value.size && !drawerOpen.value) loadCollections()
+    indexMemberNames(allCollections.value)
+  } catch (err) {
+    membershipError.value = err.message
+  } finally { membershipLoading.value = false }
+}
+
+async function loadResources(id) {
+  resourceError.value = ''
+  try {
+    res.value = await api('/EmbyNext/Items/' + id + '/Resources', { signal: request.signal })
+  } catch (err) {
+    resourceError.value = err.message
+  }
+}
+
 async function load() {
   loading.value = true
   loadError.value = ''
+  const id = encodeURIComponent(movieId.value)
   try {
-    const [detail, resources, cols, all] = await Promise.all([
-      api(`/Users/${uid.value}/Items/${encodeURIComponent(movieId.value)}`),
-      api(`/EmbyNext/Items/${encodeURIComponent(movieId.value)}/Resources`).catch(() => null),
-      api(`/EmbyNext/Items/${encodeURIComponent(movieId.value)}/Collections`).catch(() => ({ CollectionIds: [] })),
-      api('/Collections?Limit=200').catch(() => ({ Items: [] })),
-    ])
-    item.value = detail || null
-    res.value = resources || null
-    memberIds.value = new Set(((cols && cols.CollectionIds) || []).map(String))
-    allCollections.value = (all && all.Items) || []
+    item.value = await api('/Users/' + uid.value + '/Items/' + id, { signal: request.signal })
+    if (item.value && !request.signal.aborted) {
+      loadResources(id)
+      loadMembership(id)
+    }
   } catch (err) {
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
+    loadError.value = err.message || '加载失败'
   } finally {
     loading.value = false
   }
 }
 
 function goBack() {
-  if (typeof window !== 'undefined' && window.history.length > 1) router.back()
+  if (typeof window !== 'undefined' && window.history.state?.back) router.back()
   else router.push('/')
 }
 
@@ -119,6 +161,7 @@ async function togglePlayed() {
 }
 
 async function toggleCollection(col) {
+  if (busyCollection.value || membershipLoading.value || membershipError.value) return
   const cid = String(col.Id)
   const isMember = memberIds.value.has(cid)
   busyCollection.value = cid
@@ -128,6 +171,8 @@ async function toggleCollection(col) {
     if (isMember) next.delete(cid)
     else next.add(cid)
     memberIds.value = next
+    if (!isMember) memberNames.value.set(cid, col)
+    col.ChildCount = Math.max(0, (col.ChildCount || 0) + (isMember ? -1 : 1))
     toast(isMember ? '已移出合集' : '已加入合集')
   } catch (err) {
     toastError(err)
@@ -137,6 +182,7 @@ async function toggleCollection(col) {
 }
 
 async function createCollection() {
+  if (creating.value) return
   const name = newCollectionName.value.trim()
   if (!name) { toast('请输入合集名称', 'error'); return }
   creating.value = true
@@ -144,28 +190,17 @@ async function createCollection() {
     const box = await api('/Collections?Name=' + encodeURIComponent(name), { method: 'POST' })
     await api(`/Collections/${encodeURIComponent(box.Id)}/Items?Ids=${encodeURIComponent(movieId.value)}`, { method: 'POST' })
     newCollectionName.value = ''
-    const [all, cols] = await Promise.all([
-      api('/Collections?Limit=200').catch(() => ({ Items: [] })),
-      api(`/EmbyNext/Items/${encodeURIComponent(movieId.value)}/Collections`).catch(() => ({ CollectionIds: [] })),
-    ])
-    const list = (all && all.Items) || []
-    if (!list.some((c) => String(c.Id) === String(box.Id))) list.push(box)
-    allCollections.value = list
-    memberIds.value = new Set(((cols && cols.CollectionIds) || []).map(String))
+    memberIds.value.add(String(box.Id))
+    memberNames.value.set(String(box.Id), box)
+    if (collectionSearch.value) collectionSearch.value = ''
+    else if (page.value > 1) onPage(1)
+    else loadCollections()
     toast('已创建合集并加入')
   } catch (err) {
     toastError(err)
   } finally {
     creating.value = false
   }
-}
-
-function backdropHref(index) {
-  return item.value ? imageURL(item.value.Id, 'Backdrop', 1600, index) : ''
-}
-
-function backdropThumb(index) {
-  return item.value ? imageURL(item.value.Id, 'Backdrop', 480, index) : ''
 }
 
 let offUserData = null
@@ -181,7 +216,10 @@ onMounted(() => {
   load()
 })
 
-onBeforeUnmount(() => { if (offUserData) offUserData() })
+onBeforeUnmount(() => {
+  request.abort()
+  offUserData?.()
+})
 </script>
 
 <template>
@@ -226,12 +264,11 @@ onBeforeUnmount(() => { if (offUserData) offUserData() })
 
         <div class="mc-detail-hero-inner">
           <div class="mc-detail-poster">
-            <img v-if="!posterError" :src="poster" alt="" decoding="async" @error="posterError = true" />
+            <img v-if="!posterError && (!item.ImageTags || item.ImageTags.Primary)" :src="poster" alt="" decoding="async" @error="posterError = true" />
             <div v-else class="mc-poster-ph"><AppIcon name="film" size="lg" /><span>暂无海报</span></div>
           </div>
 
           <div class="mc-detail-copy">
-            <div class="mc-detail-eyebrow">影视详情</div>
             <h1 class="mc-detail-title">{{ item.Name }}</h1>
             <div v-if="item.OriginalTitle" class="mc-detail-alt">{{ item.OriginalTitle }}</div>
             <div class="mc-detail-meta">
@@ -257,20 +294,24 @@ onBeforeUnmount(() => { if (offUserData) offUserData() })
             <p v-else class="mc-detail-overview muted">暂无简介</p>
 
             <div v-if="genres.length || tags.length" class="mc-detail-chips">
-              <span v-for="g in genres" :key="`g-${g}`" class="mc-chip static">{{ g }}</span>
-              <span v-for="t in tags" :key="`t-${t}`" class="mc-chip static ghost">{{ t }}</span>
+              <router-link v-for="g in genres" :key="'g-' + g" class="mc-chip static"
+                :to="{ name: 'movies', query: { genre: g } }">{{ g }}</router-link>
+              <router-link v-for="t in tags" :key="'t-' + t" class="mc-chip static ghost"
+                :to="{ name: 'search', query: { q: t } }">{{ t }}</router-link>
             </div>
 
-            <div v-if="memberCollections.length" class="mc-detail-inline-cols">
+            <div v-if="memberIds.size" class="mc-detail-inline-cols">
               <span class="label">所属合集</span>
               <router-link
-                v-for="c in memberCollections"
+                v-for="c in memberCollections.slice(0, 8)"
                 :key="c.Id"
                 class="mc-collection-pill"
                 :to="`/collection/${encodeURIComponent(c.Id)}`"
               >
                 <AppIcon name="layers" size="sm" /> {{ c.Name }}
               </router-link>
+              <button v-if="memberIds.size > Math.min(memberCollections.length, 8)" class="mc-link-btn"
+                @click="drawerOpen = true">共 {{ memberIds.size }} 个合集</button>
             </div>
           </div>
         </div>
@@ -289,26 +330,7 @@ onBeforeUnmount(() => { if (offUserData) offUserData() })
           </div>
         </section>
 
-        <section v-if="backdrops > 0" id="stills" class="mc-section">
-          <div class="mc-section-head">
-            <div>
-              <h2>剧照</h2>
-              <p>{{ backdrops }} 张背景图 · 点击查看大图</p>
-            </div>
-          </div>
-          <div class="mc-stills-grid">
-            <a
-              v-for="i in Math.min(backdrops, 8)"
-              :key="i"
-              class="mc-still"
-              :href="backdropHref(i - 1)"
-              target="_blank"
-              rel="noopener"
-            >
-              <img :src="backdropThumb(i - 1)" loading="lazy" decoding="async" :alt="`剧照 ${i}`" />
-            </a>
-          </div>
-        </section>
+        <StillGallery v-if="backdrops" :id="movieId" :count="backdrops" />
 
         <section ref="techEl" class="mc-section mc-tech-section">
           <div class="mc-section-head">
@@ -319,7 +341,12 @@ onBeforeUnmount(() => { if (offUserData) offUserData() })
             <span class="mc-tech-count">{{ versions.length }} 个版本 · {{ resourceCount }} 份资源 · {{ fileCount }} 个文件</span>
           </div>
 
-          <div v-if="versions.length" class="mc-tech-list">
+          <div v-if="resourceError" class="mc-inline-error">
+            {{ resourceError }}
+            <button class="mc-link-btn" @click="loadResources(encodeURIComponent(movieId))">重试</button>
+          </div>
+          <div v-else-if="!res" class="mc-tech-empty"><span class="spinner" /></div>
+          <div v-else-if="versions.length" class="mc-tech-list">
             <article v-for="v in versions" :key="v.id" class="mc-version-card">
               <header class="mc-version-head">
                 <span class="mc-version-name">{{ v.name || '默认版本' }}</span>
@@ -360,7 +387,13 @@ onBeforeUnmount(() => { if (offUserData) offUserData() })
 
       <SideDrawer :open="drawerOpen" title="合集管理" @close="drawerOpen = false">
         <p class="mc-drawer-hint">勾选要加入的合集，或新建一个合集并加入当前影片。</p>
-        <div class="mc-collect-list">
+        <input v-model="collectionSearch" class="mc-input" type="search" placeholder="搜索合集" aria-label="搜索合集" />
+        <div v-if="membershipError || collectionsError" class="mc-inline-error">
+          {{ membershipError || collectionsError }}
+          <button class="mc-link-btn" @click="membershipError ? loadMembership(encodeURIComponent(movieId)) : loadCollections()">重试</button>
+        </div>
+        <div v-else-if="collectionsLoading || membershipLoading" class="mc-tech-empty"><span class="spinner" /></div>
+        <div v-else class="mc-collect-list">
           <label
             v-for="c in allCollections"
             :key="c.Id"
@@ -371,7 +404,7 @@ onBeforeUnmount(() => { if (offUserData) offUserData() })
               class="sr-only"
               type="checkbox"
               :checked="memberIds.has(String(c.Id))"
-              :disabled="busyCollection === String(c.Id)"
+              :disabled="!!busyCollection || creating"
               @change="toggleCollection(c)"
             />
             <span class="mc-collect-check"><AppIcon v-if="memberIds.has(String(c.Id))" name="check" size="sm" /></span>
@@ -380,12 +413,13 @@ onBeforeUnmount(() => { if (offUserData) offUserData() })
               <span class="mc-collect-meta">{{ c.ChildCount || 0 }} 部影片</span>
             </span>
           </label>
-          <div v-if="!allCollections.length" class="mc-tech-empty">还没有合集，可在下方新建。</div>
+          <div v-if="!allCollections.length" class="mc-tech-empty">{{ collectionSearch ? '没有匹配的合集' : '还没有合集，可在下方新建。' }}</div>
+          <PageControls :page="page" :pages="totalPages" :loading="collectionsLoading" @page="onPage" />
         </div>
         <template #footer>
           <form class="mc-drawer-create" @submit.prevent="createCollection">
             <input v-model="newCollectionName" type="text" placeholder="新合集名称" aria-label="新合集名称" autocomplete="off" />
-            <button class="mc-btn primary" type="submit" :disabled="creating">{{ creating ? '创建中…' : '新建并加入' }}</button>
+            <button class="mc-btn primary" type="submit" :disabled="creating || membershipLoading || !!busyCollection">{{ creating ? '创建中…' : '新建并加入' }}</button>
           </form>
         </template>
       </SideDrawer>

@@ -1,17 +1,22 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/api/client'
 import { toastError } from '@/stores/toast'
 import { fmtNum } from '@/utils/format'
 import AppIcon from '@/components/common/AppIcon.vue'
+import PageControls from '@/components/media/PageControls.vue'
 
 const router = useRouter()
 
 const loading = ref(true)
 const error = ref('')
-const facets = ref({ genres: [], tags: [], counts: { genres: 0, tags: 0 } })
+const facets = shallowRef({ genres: [], tags: [], counts: { genres: 0, tags: 0 } })
 const filter = ref('')
+const pageSize = 60
+const genrePage = ref(1)
+const tagPage = ref(1)
+watch(filter, () => { genrePage.value = tagPage.value = 1 })
 
 const genres = computed(() => {
   const q = filter.value.trim().toLowerCase()
@@ -29,7 +34,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const data = await api('/EmbyNext/Facets')
+    const data = await api('/EmbyNext/Facets?Limit=1')
     facets.value = {
       genres: (data && data.genres) || [],
       tags: (data && data.tags) || [],
@@ -60,7 +65,6 @@ onMounted(load)
       <div>
         <div class="mc-eyebrow">分类索引</div>
         <h1 class="mc-page-title">标签</h1>
-        <p class="mc-page-sub">按类型与标签发现影片，点击类型可按类型浏览，点击标签可检索相关影片</p>
       </div>
       <div v-if="!loading" class="mc-head-count">
         <span class="mc-head-count-num">{{ fmtNum(facets.counts.genres + facets.counts.tags) }}</span>
@@ -111,7 +115,7 @@ onMounted(load)
         </div>
         <div class="mc-facet-grid">
           <button
-            v-for="g in genres"
+            v-for="g in genres.slice((genrePage - 1) * pageSize, genrePage * pageSize)"
             :key="g.name"
             class="mc-facet-pill"
             type="button"
@@ -121,6 +125,7 @@ onMounted(load)
             <span class="mc-facet-count">{{ fmtNum(g.count) }}</span>
           </button>
         </div>
+        <PageControls :page="genrePage" :pages="Math.ceil(genres.length / pageSize)" @page="genrePage = $event" />
       </section>
 
       <section v-if="tags.length" class="mc-facet-section">
@@ -130,7 +135,7 @@ onMounted(load)
         </div>
         <div class="mc-facet-grid">
           <button
-            v-for="t in tags"
+            v-for="t in tags.slice((tagPage - 1) * pageSize, tagPage * pageSize)"
             :key="t.name"
             class="mc-facet-pill"
             type="button"
@@ -140,6 +145,7 @@ onMounted(load)
             <span class="mc-facet-count">{{ fmtNum(t.count) }}</span>
           </button>
         </div>
+        <PageControls :page="tagPage" :pages="Math.ceil(tags.length / pageSize)" @page="tagPage = $event" />
       </section>
     </template>
   </div>

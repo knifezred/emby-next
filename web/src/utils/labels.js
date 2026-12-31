@@ -32,6 +32,7 @@ export function pager(page, pageSize, total) {
     pageSize,
     itemCount: total,
     showSizePicker: false,
-    pageSlot: 7,
+    pageSlot: 5,
+    showQuickJumper: total > pageSize * 5,
   }
 }

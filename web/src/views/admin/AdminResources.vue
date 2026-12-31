@@ -1,24 +1,22 @@
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NDataTable, NDrawer, NDrawerContent, NInput, NSelect, NSpin } from 'naive-ui'
-import { api, imageURL, movieQuery } from '@/api/client'
+import { api, imageURL } from '@/api/client'
 import { toastError } from '@/stores/toast'
 import { fmtBytes, fmtTime } from '@/utils/format'
-import { pager, versionLabel, resourceLabel, resourceStatusLabel } from '@/utils/labels'
+import { useAdminTable } from '@/composables/usePagedList'
+import { versionLabel, resourceLabel, resourceStatusLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
+import BatchActions from '@/components/admin/BatchActions.vue'
+
+const checked = ref([])
 
 const route = useRoute()
-const PAGE_SIZE = 50
 
 const search = ref(String(route.query.q || ''))
 const sortBy = ref('dateCreated')
 const order = ref('Descending')
-const page = ref(1)
-const total = ref(0)
-const rows = ref([])
-const loading = ref(false)
-const loadError = ref('')
 
 const sortOptions = [
   { label: '按入库时间', value: 'dateCreated' },
@@ -31,68 +29,23 @@ const sortOptions = [
   { label: '按异常数', value: 'anomalies' },
 ]
 
-let loadSeq = 0
-let debounceTimer = null
-let drawerSeq = 0
-
-const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-
-async function load() {
-  const mySeq = ++loadSeq
-  loading.value = true
-  loadError.value = ''
-  try {
-    const qs = movieQuery({
-      StartIndex: (page.value - 1) * PAGE_SIZE,
-      Limit: PAGE_SIZE,
-      SortBy: sortBy.value,
-      SortOrder: order.value,
-      Q: search.value.trim(),
-    })
-    const res = await api(`/EmbyNext/Admin/Resources?${qs}`)
-    if (mySeq !== loadSeq) return
-    rows.value = (res && res.items) || []
-    total.value = (res && res.totalRecordCount) || 0
-  } catch (err) {
-    if (mySeq !== loadSeq) return
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
-    rows.value = []
-    total.value = 0
-  } finally {
-    if (mySeq === loadSeq) loading.value = false
-  }
-}
-
-watch(search, () => {
-  clearTimeout(debounceTimer)
-  page.value = 1
-  debounceTimer = setTimeout(load, 300)
-})
+const {
+  page, total, totalPages, rows, loading, pagination, onPage,
+  load, loadError,
+} = useAdminTable('Resources', search, [sortBy, order], () => ({
+  SortBy: sortBy.value, SortOrder: order.value,
+}))
 
 watch(() => route.query.q, (value) => {
   const next = String(value || '')
   if (next !== search.value) search.value = next
 })
 
-function onPage(p) {
-  if (p === page.value) return
-  page.value = p
-  load()
-}
-
-function onSortChange(value) {
-  sortBy.value = value
-  page.value = 1
-  load()
-}
-
 function toggleOrder() {
   order.value = order.value === 'Ascending' ? 'Descending' : 'Ascending'
-  page.value = 1
-  load()
 }
+
+let drawerSeq = 0
 
 /* Resource drawer */
 const drawerOpen = ref(false)
@@ -150,6 +103,7 @@ function stop(fn) {
 }
 
 const columns = computed(() => [
+  { type: 'selection', width: 42, fixed: 'left' },
   {
     title: '海报',
     key: 'poster',
@@ -246,13 +200,16 @@ const columns = computed(() => [
 
 const rowProps = (row) => ({
   style: 'cursor: pointer;',
-  onClick: () => openResource(row),
+  tabindex: 0,
+  onKeydown: event => {
+    if (event.target === event.currentTarget && event.key === 'Enter') openResource(row)
+  },
+  onClick: event => {
+    if (!event.target.closest('a, button, .n-checkbox, td:first-child')) openResource(row)
+  },
 })
 
-onMounted(load)
 onBeforeUnmount(() => {
-  clearTimeout(debounceTimer)
-  loadSeq++
   drawerSeq++
 })
 </script>
@@ -262,7 +219,7 @@ onBeforeUnmount(() => {
     <header class="ad-page-head">
       <div>
         <h1>媒体资源</h1>
-        <p>影片维度的资源浏览：点击任意行打开版本 / 资源 / 文件清单</p>
+        <p>查看影片的版本与文件，勾选后可批量加入合集</p>
       </div>
       <div class="ad-head-actions">
         <button class="ad-btn" type="button" :disabled="loading" @click="load">
@@ -283,12 +240,11 @@ onBeforeUnmount(() => {
         <template #prefix><AppIcon name="search" size="sm" /></template>
       </n-input>
       <n-select
-        :value="sortBy"
+        v-model:value="sortBy"
         :options="sortOptions"
         size="small"
         class="ad-sort-select"
         aria-label="排序字段"
-        @update:value="onSortChange"
       />
       <button
         class="ad-btn"
@@ -313,26 +269,29 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="ad-panel ad-table-panel">
+      <BatchActions v-model="checked" :loading="loading" :rows="rows" />
       <n-data-table
+        v-model:checked-row-keys="checked"
         :columns="columns"
         :data="rows"
         :loading="loading"
         :pagination="pagination"
+        virtual-scroll
+        :min-row-height="72"
+        max-height="max(320px, calc(100dvh - 340px))"
         :row-key="(row) => row.id"
         :row-props="rowProps"
         remote
         :bordered="false"
         :single-line="true"
-        :scroll-x="1120"
+        :scroll-x="1310"
         size="small"
         @update:page="onPage"
       />
-      <div class="ad-panel-foot">
-        资源总表来自后台资源索引接口，展示版本 / 资源 / 文件 / 缺海报 / 缺 NFO 与异常计数；点击行可查看完整资源清单。
-      </div>
+
     </div>
 
-    <n-drawer :show="drawerOpen" :width="560" placement="right" @update:show="(v) => { if (!v) closeDrawer() }">
+    <n-drawer :show="drawerOpen" width="min(560px, 100vw)" placement="right" @update:show="(v) => { if (!v) closeDrawer() }">
       <n-drawer-content :title="drawerTitle" closable :native-scrollbar="false">
         <template v-if="drawerRow">
           <div class="ad-res-head">

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { NInput, NInputNumber, NSwitch } from 'naive-ui'
 import { api, session } from '@/api/client'
 import { toast, toastError } from '@/stores/toast'
@@ -22,7 +23,7 @@ const baseline = computed(() => {
   if (!d) return null
   return {
     serverName: d.serverName || '',
-    imageCacheLimitMB: Number(d.imageCacheLimitMB),
+    imageCacheLimitMB: Number(d.imageCacheLimitMB || 0),
     scanOnStart: !!d.scanOnStart,
   }
 })
@@ -37,19 +38,24 @@ const dirty = computed(() => {
   )
 })
 
-function fill(resp) {
-  form.serverName = resp.serverName || ''
-  form.imageCacheLimitMB = Number(resp.imageCacheLimitMB || 0)
-  form.scanOnStart = !!resp.scanOnStart
+function fill() {
+  if (baseline.value) Object.assign(form, baseline.value)
 }
 
+function canDiscard() {
+  return !dirty.value || window.confirm('有未保存的设置，确定放弃这些修改吗？')
+}
+
+onBeforeRouteLeave(to => to.name === 'login' || canDiscard())
+
 async function load() {
+  if (!canDiscard()) return
   loading.value = true
   loadError.value = ''
   try {
     const resp = await api('/EmbyNext/Admin/Settings')
     data.value = resp
-    fill(resp)
+    fill()
   } catch (err) {
     if (err && !err.handled) toastError(err)
     loadError.value = (err && err.message) || '加载失败'
@@ -60,11 +66,11 @@ async function load() {
 }
 
 function resetForm() {
-  if (data.value) fill(data.value)
+  fill()
 }
 
 async function save() {
-  if (saving.value || !data.value) return
+  if (!dirty.value || saving.value || !data.value) return
   const serverName = form.serverName.trim()
   if (!serverName) { toast('服务名称不能为空', 'error'); return }
   if (serverName.length > 80) { toast('服务名称不能超过 80 个字符', 'error'); return }
@@ -84,7 +90,7 @@ async function save() {
       },
     })
     data.value = resp
-    fill(resp)
+    fill()
     if (session.server) session.server = { ...session.server, ServerName: resp.serverName }
     toast('设置已保存', 'success')
   } catch (err) {
@@ -119,7 +125,7 @@ onMounted(load)
     <header class="ad-page-head">
       <div>
         <h1>系统设置</h1>
-        <p>调整立即生效的运行时设置，并查看当前启动配置概览</p>
+        <p>管理服务名称、图片缓存和启动扫描</p>
       </div>
       <div class="ad-head-actions">
         <span v-if="dirty" class="ad-tag warn">有未保存的修改</span>
@@ -191,7 +197,7 @@ onMounted(load)
             <div class="ad-setting-copy">
               <span class="ad-setting-label">启动时自动扫描</span>
               <p class="ad-setting-desc">
-                开启后服务下次启动时自动触发一次全库扫描，优先于环境变量 <code class="mono">EMBYNEXT_SCAN_ON_START</code>；修改在下次启动生效。
+                开启后服务下次启动时自动触发一次全库扫描，优先于环境变量 <code class="mono">EMBYNEXT_SCAN_ON_START</code>。
               </p>
             </div>
             <div class="ad-setting-control inline">
@@ -205,7 +211,7 @@ onMounted(load)
           <span class="ad-dim">可编辑字段：{{ (data.editable || []).join(' / ') }}</span>
           <span class="ad-toolbar-spacer" />
           <button class="ad-btn" type="button" :disabled="!dirty || saving" @click="resetForm">恢复当前值</button>
-          <button class="ad-btn primary" type="button" :disabled="saving" @click="save">
+          <button class="ad-btn primary" type="button" :disabled="saving || !dirty" @click="save">
             <span v-if="saving" class="spinner" />
             {{ saving ? '保存中…' : '保存设置' }}
           </button>

@@ -1,6 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { session, isAdmin } from '@/api/client'
-import MediaLayout from '@/layouts/MediaLayout.vue'
+import { restoreScroll } from '@/utils/scroll'
 
 const routes = [
   {
@@ -17,7 +17,7 @@ const routes = [
   },
   {
     path: '/',
-    component: MediaLayout,
+    component: () => import('@/layouts/MediaLayout.vue'),
     children: [
       {
         path: '',
@@ -191,7 +191,7 @@ const router = createRouter({
   history: createWebHashHistory(),
   routes,
   scrollBehavior(to, from, savedPosition) {
-    if (savedPosition) return savedPosition
+    if (savedPosition) return restoreScroll(savedPosition)
     return { top: 0 }
   },
 })

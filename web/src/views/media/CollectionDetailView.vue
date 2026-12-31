@@ -1,11 +1,13 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, currentUserId, imageURL } from '@/api/client'
+import { api, currentUserId, imageURL, movieQuery } from '@/api/client'
 import { toast, toastError } from '@/stores/toast'
 import { fmtDate } from '@/utils/format'
 import AppIcon from '@/components/common/AppIcon.vue'
 import AppModal from '@/components/common/AppModal.vue'
+import PageControls from '@/components/media/PageControls.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import PosterCard from '@/components/media/PosterCard.vue'
 
 const route = useRoute()
@@ -13,10 +15,19 @@ const router = useRouter()
 const uid = computed(() => currentUserId.value)
 const cid = computed(() => String(route.params.id))
 
-const loading = ref(true)
-const loadError = ref('')
 const col = ref(null)
-const members = ref([])
+const { rows: members, total, loading, loadError, page, totalPages, load, onPage } = usePagedList(
+  async (paging, signal) => {
+    const id = encodeURIComponent(cid.value)
+    const [info, results] = await Promise.all([
+      col.value || api('/Users/' + uid.value + '/Items/' + id, { signal }),
+      api('/Collections/' + id + '/Items?' + movieQuery(paging), { signal }),
+    ])
+    if (!signal.aborted) col.value = info
+    return results
+  },
+  { size: 48 },
+)
 const searchTerm = ref('')
 const searching = ref(false)
 const searchDone = ref(false)
@@ -24,29 +35,6 @@ const results = ref([])
 const addingId = ref('')
 const deleteOpen = ref(false)
 const deleting = ref(false)
-
-async function load() {
-  loading.value = true
-  loadError.value = ''
-  try {
-    const [collection, list] = await Promise.all([
-      api(`/Users/${uid.value}/Items/${encodeURIComponent(cid.value)}`),
-      api(`/Collections/${encodeURIComponent(cid.value)}/Items?Limit=500`),
-    ])
-    col.value = collection
-    members.value = (list && list.Items) || []
-  } catch (err) {
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadMembers() {
-  const list = await api(`/Collections/${encodeURIComponent(cid.value)}/Items?Limit=500`)
-  members.value = (list && list.Items) || []
-}
 
 async function searchMovies() {
   const q = searchTerm.value.trim()
@@ -69,7 +57,7 @@ async function addMovie(item) {
   try {
     await api(`/Collections/${encodeURIComponent(cid.value)}/Items?Ids=${encodeURIComponent(item.Id)}`, { method: 'POST' })
     toast('已加入合集')
-    await loadMembers()
+    await load()
   } catch (err) {
     toastError(err)
   } finally {
@@ -81,7 +69,7 @@ async function removeMovie(item) {
   try {
     await api(`/Collections/${encodeURIComponent(cid.value)}/Items?Ids=${encodeURIComponent(item.Id)}`, { method: 'DELETE' })
     toast('已移出合集')
-    await loadMembers()
+    await load()
   } catch (err) {
     toastError(err)
   }
@@ -102,7 +90,6 @@ async function confirmDelete() {
   }
 }
 
-onMounted(load)
 </script>
 
 <template>
@@ -113,7 +100,7 @@ onMounted(load)
       </router-link>
     </div>
 
-    <div v-if="loading" class="detail-loading"><span class="spinner" /><span>加载合集…</span></div>
+    <div v-if="loading && !col" class="detail-loading"><span class="spinner" /><span>加载合集…</span></div>
 
     <div v-else-if="loadError || !col" class="mc-empty">
       <div class="mc-empty-icon"><AppIcon name="alert" size="lg" /></div>
@@ -128,7 +115,7 @@ onMounted(load)
         <div class="mc-collection-hero-copy">
           <div class="mc-eyebrow">合集</div>
           <h1>{{ col.Name }}</h1>
-          <p>{{ members.length }} 部影片<template v-if="col.DateCreated"> · 创建于 {{ fmtDate(col.DateCreated) }}</template></p>
+          <p>{{ total }} 部影片<template v-if="col.DateCreated"> · 创建于 {{ fmtDate(col.DateCreated) }}</template></p>
         </div>
         <button class="mc-btn danger-outline" type="button" @click="deleteOpen = true">
           <AppIcon name="trash" size="sm" /> 删除合集
@@ -148,14 +135,14 @@ onMounted(load)
           <button class="mc-search-apply" type="submit">{{ searching ? '搜索中…' : '搜索添加' }}</button>
         </form>
         <span class="mc-toolbar-spacer" />
-        <span class="mc-result-status">{{ members.length }} 部影片</span>
+        <span class="mc-result-status">{{ total }} 部影片</span>
       </div>
 
       <div v-if="searchDone" class="mc-add-results">
         <div v-if="!results.length" class="mc-add-empty">没有匹配的影片</div>
         <div v-for="it in results" :key="it.Id" class="mc-add-row">
           <div class="mc-add-thumb">
-            <img :src="imageURL(it.Id, 'Primary', 96)" loading="lazy" decoding="async" alt="" />
+            <img v-if="!it.ImageTags || it.ImageTags.Primary" :src="imageURL(it.Id, 'Primary', 96)" loading="lazy" decoding="async" alt="" />
           </div>
           <div class="mc-add-copy">
             <div class="mc-add-title">{{ it.Name }}</div>
@@ -186,6 +173,7 @@ onMounted(load)
           </button>
         </div>
       </div>
+      <PageControls :page="page" :pages="totalPages" :loading="loading" @page="onPage" />
     </template>
 
     <AppModal

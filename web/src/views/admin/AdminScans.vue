@@ -13,6 +13,8 @@ const running = ref(false)
 const starting = ref(false)
 let pollTimer = null
 let wasRunning = false
+let disposed = false
+let request
 
 function runDuration(run) {
   if (!run || !run.startedAt) return '—'
@@ -59,6 +61,7 @@ const columns = [
 
 function schedulePoll() {
   clearTimeout(pollTimer)
+  if (disposed || document.hidden) return
   if (running.value) {
     wasRunning = true
     pollTimer = setTimeout(() => load(true), 5000)
@@ -69,21 +72,29 @@ function schedulePoll() {
 }
 
 async function load(silent = false) {
+  if (disposed) return
+  clearTimeout(pollTimer)
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
   if (!silent) loading.value = true
   try {
     const [list, status] = await Promise.all([
-      api('/EmbyNext/Admin/ScanRuns'),
-      api('/EmbyNext/Admin/Status'),
+      api('/EmbyNext/Admin/ScanRuns', { signal }),
+      api('/EmbyNext/Admin/Status', { signal }),
     ])
     runs.value = Array.isArray(list) ? list : []
     running.value = !!(status && status.scannerRunning)
     loadError.value = ''
   } catch (err) {
+    if (signal.aborted) return
     if (err && !err.handled) toastError(err)
     loadError.value = (err && err.message) || '加载失败'
   } finally {
-    loading.value = false
-    schedulePoll()
+    if (!signal.aborted) {
+      loading.value = false
+      schedulePoll()
+    }
   }
 }
 
@@ -107,8 +118,21 @@ async function triggerScan() {
   }
 }
 
-onMounted(() => load())
-onBeforeUnmount(() => clearTimeout(pollTimer))
+function visibilityChanged() {
+  clearTimeout(pollTimer)
+  if (!document.hidden && (running.value || wasRunning)) load(true)
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', visibilityChanged)
+  load()
+})
+onBeforeUnmount(() => {
+  disposed = true
+  request?.abort()
+  clearTimeout(pollTimer)
+  document.removeEventListener('visibilitychange', visibilityChanged)
+})
 </script>
 
 <template>
@@ -145,6 +169,7 @@ onBeforeUnmount(() => clearTimeout(pollTimer))
       <n-data-table
         :columns="columns"
         :data="runs"
+        :pagination="runs.length > 40 ? { pageSize: 40, pageSlot: 5 } : false"
         :loading="loading"
         :bordered="false"
         :single-line="true"

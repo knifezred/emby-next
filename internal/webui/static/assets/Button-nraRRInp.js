@@ -1,0 +1,109 @@
+import{D,I,L as p,N,R,S,a as e,g,l,n as t,o,r as d,s,t as n,v,x as h}from"./browser-p-4UmtDH.js";import{G,J as r,K,X,Y,Z,c,g as C,p as w,r as T,s as E,t as u}from"./use-memo-Ch30V-DO.js";import{$,A as k,Ct as A,G as j,H,I as _,K as F,P,R as a,U,X as i,Y as z,_t as B,b,bt as M,ft as L,rt as W,y}from"./index-Bt8JZUEl.js";import{t as m}from"./light-DYQtRO8b.js";var q=U({name:`FadeInExpandTransition`,props:{appear:Boolean,group:Boolean,mode:String,onLeave:Function,onAfterLeave:Function,onAfterEnter:Function,width:Boolean,reverse:Boolean},setup(e,{slots:t}){function n(t){e.width?t.style.maxWidth=`${t.offsetWidth}px`:t.style.maxHeight=`${t.offsetHeight}px`,t.offsetWidth}function r(t){e.width?t.style.maxWidth=`0`:t.style.maxHeight=`0`,t.offsetWidth;let{onLeave:n}=e;n&&n()}function R(t){e.width?t.style.maxWidth=``:t.style.maxHeight=``;let{onAfterLeave:n}=e;n&&n()}function S(t){if(t.style.transition=`none`,e.width){let e=t.offsetWidth;t.style.maxWidth=`0`,t.offsetWidth,t.style.transition=``,t.style.maxWidth=`${e}px`}else if(e.reverse)t.style.maxHeight=`${t.offsetHeight}px`,t.offsetHeight,t.style.transition=``,t.style.maxHeight=`0`;else{let e=t.offsetHeight;t.style.maxHeight=`0`,t.offsetWidth,t.style.transition=``,t.style.maxHeight=`${e}px`}t.offsetWidth}function D(t){e.width?t.style.maxWidth=``:e.reverse||(t.style.maxHeight=``),e.onAfterEnter?.()}return()=>{let{group:g,width:l,appear:I,mode:o}=e,d=g?b:y,s={name:l?`fade-in-width-expand-transition`:`fade-in-height-expand-transition`,appear:I,onEnter:S,onAfterEnter:D,onBeforeLeave:n,onLeave:r,onAfterLeave:R};return g||(s.mode=o),j(d,s,t)}}}),{cubicBezierEaseInOut:J}=w,V=K(`base-wave`,`
+ position: absolute;
+ left: 0;
+ right: 0;
+ top: 0;
+ bottom: 0;
+ border-radius: inherit;
+`),f=U({name:`BaseWave`,props:{clsPrefix:{type:String,required:!0}},setup(e){p(`-base-wave`,V,M(e,`clsPrefix`));let t=B(null),n=B(!1),r=null;return $(()=>{r!==null&&window.clearTimeout(r)}),{active:n,selfRef:t,play(){r!==null&&(window.clearTimeout(r),n.value=!1,r=null),i(()=>{t.value?.offsetHeight,n.value=!0,r=window.setTimeout(()=>{n.value=!1,r=null},1e3)})}}},render(){let{clsPrefix:e}=this;return W(),a(`div`,{ref:`selfRef`,"aria-hidden":!0,class:N([`${e}-base-wave`,this.active&&`${e}-base-wave--active`])},null,2)}});function x(e){return c(e,[255,255,255,.16])}function Q(e){return c(e,[0,0,0,.12])}var ee=C(`n-button-group`),te=G([K(`button`,`
+ margin: 0;
+ font-weight: var(--n-font-weight);
+ line-height: 1;
+ font-family: inherit;
+ padding: var(--n-padding);
+ height: var(--n-height);
+ font-size: var(--n-font-size);
+ border-radius: var(--n-border-radius);
+ color: var(--n-text-color);
+ background-color: var(--n-color);
+ width: var(--n-width);
+ white-space: nowrap;
+ outline: none;
+ position: relative;
+ z-index: auto;
+ border: none;
+ display: inline-flex;
+ flex-wrap: nowrap;
+ flex-shrink: 0;
+ align-items: center;
+ justify-content: center;
+ user-select: none;
+ -webkit-user-select: none;
+ text-align: center;
+ cursor: pointer;
+ text-decoration: none;
+ transition:
+ color .3s var(--n-bezier),
+ background-color .3s var(--n-bezier),
+ opacity .3s var(--n-bezier),
+ border-color .3s var(--n-bezier);
+ `,[Y(`color`,[r(`border`,{borderColor:`var(--n-border-color)`}),Y(`disabled`,[r(`border`,{borderColor:`var(--n-border-color-disabled)`})]),X(`disabled`,[G(`&:focus`,[r(`state-border`,{borderColor:`var(--n-border-color-focus)`})]),G(`&:hover`,[r(`state-border`,{borderColor:`var(--n-border-color-hover)`})]),G(`&:active`,[r(`state-border`,{borderColor:`var(--n-border-color-pressed)`})]),Y(`pressed`,[r(`state-border`,{borderColor:`var(--n-border-color-pressed)`})])])]),Y(`disabled`,{backgroundColor:`var(--n-color-disabled)`,color:`var(--n-text-color-disabled)`},[r(`border`,{border:`var(--n-border-disabled)`})]),X(`disabled`,[G(`&:focus`,{backgroundColor:`var(--n-color-focus)`,color:`var(--n-text-color-focus)`},[r(`state-border`,{border:`var(--n-border-focus)`})]),G(`&:hover`,{backgroundColor:`var(--n-color-hover)`,color:`var(--n-text-color-hover)`},[r(`state-border`,{border:`var(--n-border-hover)`})]),G(`&:active`,{backgroundColor:`var(--n-color-pressed)`,color:`var(--n-text-color-pressed)`},[r(`state-border`,{border:`var(--n-border-pressed)`})]),Y(`pressed`,{backgroundColor:`var(--n-color-pressed)`,color:`var(--n-text-color-pressed)`},[r(`state-border`,{border:`var(--n-border-pressed)`})])]),Y(`loading`,`cursor: wait;`),K(`base-wave`,`
+ pointer-events: none;
+ top: 0;
+ right: 0;
+ bottom: 0;
+ left: 0;
+ animation-iteration-count: 1;
+ animation-duration: var(--n-ripple-duration);
+ animation-timing-function: var(--n-bezier-ease-out), var(--n-bezier-ease-out);
+ `,[Y(`active`,{zIndex:1,animationName:`button-wave-spread, button-wave-opacity`})]),t&&`MozBoxSizing`in document.createElement(`div`).style?G(`&::moz-focus-inner`,{border:0}):null,r(`border, state-border`,`
+ position: absolute;
+ left: 0;
+ top: 0;
+ right: 0;
+ bottom: 0;
+ border-radius: inherit;
+ transition: border-color .3s var(--n-bezier);
+ pointer-events: none;
+ `),r(`border`,`
+ border: var(--n-border);
+ `),r(`state-border`,`
+ border: var(--n-border);
+ border-color: #0000;
+ z-index: 1;
+ `),r(`icon`,`
+ margin: var(--n-icon-margin);
+ margin-left: 0;
+ height: var(--n-icon-size);
+ width: var(--n-icon-size);
+ max-width: var(--n-icon-size);
+ font-size: var(--n-icon-size);
+ position: relative;
+ flex-shrink: 0;
+ `,[K(`icon-slot`,`
+ height: var(--n-icon-size);
+ width: var(--n-icon-size);
+ position: absolute;
+ left: 0;
+ top: 50%;
+ transform: translateY(-50%);
+ display: flex;
+ align-items: center;
+ justify-content: center;
+ `,[e({top:`50%`,originalTransform:`translateY(-50%)`})]),function({duration:e=`.2s`,delay:t=`.1s`}={}){return[G(`&.fade-in-width-expand-transition-leave-from, &.fade-in-width-expand-transition-enter-to`,{opacity:1}),G(`&.fade-in-width-expand-transition-leave-to, &.fade-in-width-expand-transition-enter-from`,`
+ opacity: 0!important;
+ margin-left: 0!important;
+ margin-right: 0!important;
+ `),G(`&.fade-in-width-expand-transition-leave-active`,`
+ overflow: hidden;
+ transition:
+ opacity ${e} ${J},
+ max-width ${e} ${J} ${t},
+ margin-left ${e} ${J} ${t},
+ margin-right ${e} ${J} ${t};
+ `),G(`&.fade-in-width-expand-transition-enter-active`,`
+ overflow: hidden;
+ transition:
+ opacity ${e} ${J} ${t},
+ max-width ${e} ${J},
+ margin-left ${e} ${J},
+ margin-right ${e} ${J};
+ `)]}()]),r(`content`,`
+ display: flex;
+ align-items: center;
+ flex-wrap: nowrap;
+ min-width: 0;
+ `,[G(`~`,[r(`icon`,{margin:`var(--n-icon-margin)`,marginRight:0})])]),Y(`block`,`
+ display: flex;
+ width: 100%;
+ `),Y(`dashed`,[r(`border, state-border`,{borderStyle:`dashed !important`})]),Y(`disabled`,{cursor:`not-allowed`,opacity:`var(--n-opacity-disabled)`})]),G(`@keyframes button-wave-spread`,{from:{boxShadow:`0 0 0.5px 0 var(--n-ripple-color)`},to:{boxShadow:`0 0 0.5px 4.5px var(--n-ripple-color)`}}),G(`@keyframes button-wave-opacity`,{from:{opacity:`var(--n-wave-opacity)`},to:{opacity:0}})]),ne={...T.props,color:String,textColor:String,text:Boolean,block:Boolean,loading:Boolean,disabled:Boolean,circle:Boolean,size:String,ghost:Boolean,round:Boolean,secondary:Boolean,tertiary:Boolean,quaternary:Boolean,strong:Boolean,focusable:{type:Boolean,default:!0},keyboard:{type:Boolean,default:!0},tag:{type:String,default:`button`},type:{type:String,default:`default`},dashed:Boolean,renderIcon:Function,iconPlacement:{type:String,default:`left`},attrType:{type:String,default:`button`},bordered:{type:Boolean,default:!0},onClick:[Function,Array],nativeFocusBehavior:{type:Boolean,default:!n},spinProps:Object},O=U({name:`Button`,props:ne,slots:Object,setup(e){let t=B(null),n=B(null),r=B(!1),I=u(()=>!e.quaternary&&!e.tertiary&&!e.secondary&&!e.text&&(!e.color||e.ghost||e.dashed)&&e.bordered),o=F(ee,{}),{inlineThemeDisabled:d,mergedClsPrefixRef:p,mergedRtlRef:v,mergedComponentPropsRef:h}=R(e),{mergedSizeRef:G}=s({},{defaultSize:`medium`,mergedSize:t=>{let{size:n}=e;if(n)return n;let{size:r}=o;if(r)return r;let{mergedSize:R}=t||{};return R?R.value:h?.value?.Button?.size||`medium`}}),N=P(()=>e.focusable&&!e.disabled),K=n=>{N.value||n.preventDefault(),e.nativeFocusBehavior||(n.preventDefault(),e.disabled||N.value&&t.value?.focus({preventScroll:!0}))},X=t=>{if(!e.disabled&&!e.loading){let{onClick:r}=e;r&&S(r,t),e.text||n.value?.play()}},Y=t=>{if(t.key===`Enter`){if(!e.keyboard)return;r.value=!1}},c=t=>{if(t.key===`Enter`){if(!e.keyboard||e.loading){t.preventDefault();return}r.value=!0}},C=()=>{r.value=!1},w=T(`Button`,`-button`,te,m,e,p),$=g(`Button`,v,p),k=P(()=>{let{common:{cubicBezierEaseInOut:t,cubicBezierEaseOut:n},self:r}=w.value,{rippleDuration:R,opacityDisabled:S,fontWeight:D,fontWeightStrong:g}=r,l=G.value,{dashed:I,type:o,ghost:d,text:s,color:p,round:v,circle:h,textColor:N,secondary:K,tertiary:X,quaternary:Y,strong:c}=e,C={"--n-font-weight":c?g:D},T={"--n-color":`initial`,"--n-color-hover":`initial`,"--n-color-pressed":`initial`,"--n-color-focus":`initial`,"--n-color-disabled":`initial`,"--n-ripple-color":`initial`,"--n-text-color":`initial`,"--n-text-color-hover":`initial`,"--n-text-color-pressed":`initial`,"--n-text-color-focus":`initial`,"--n-text-color-disabled":`initial`},u=o===`tertiary`,$=o==="default",k=u?`default`:o;if(s){let e=N||p;T={"--n-color":`#0000`,"--n-color-hover":`#0000`,"--n-color-pressed":`#0000`,"--n-color-focus":`#0000`,"--n-color-disabled":`#0000`,"--n-ripple-color":`#0000`,"--n-text-color":e||r[Z(`textColorText`,k)],"--n-text-color-hover":e?x(e):r[Z(`textColorTextHover`,k)],"--n-text-color-pressed":e?Q(e):r[Z(`textColorTextPressed`,k)],"--n-text-color-focus":e?x(e):r[Z(`textColorTextHover`,k)],"--n-text-color-disabled":e||r[Z(`textColorTextDisabled`,k)]}}else if(d||I){let e=N||p;T={"--n-color":`#0000`,"--n-color-hover":`#0000`,"--n-color-pressed":`#0000`,"--n-color-focus":`#0000`,"--n-color-disabled":`#0000`,"--n-ripple-color":p||r[Z(`rippleColor`,k)],"--n-text-color":e||r[Z(`textColorGhost`,k)],"--n-text-color-hover":e?x(e):r[Z(`textColorGhostHover`,k)],"--n-text-color-pressed":e?Q(e):r[Z(`textColorGhostPressed`,k)],"--n-text-color-focus":e?x(e):r[Z(`textColorGhostHover`,k)],"--n-text-color-disabled":e||r[Z(`textColorGhostDisabled`,k)]}}else if(K){let e=$?r.textColor:u?r.textColorTertiary:r[Z(`color`,k)],t=p||e,n=o!=="default"&&o!==`tertiary`;T={"--n-color":n?E(t,{alpha:Number(r.colorOpacitySecondary)}):r.colorSecondary,"--n-color-hover":n?E(t,{alpha:Number(r.colorOpacitySecondaryHover)}):r.colorSecondaryHover,"--n-color-pressed":n?E(t,{alpha:Number(r.colorOpacitySecondaryPressed)}):r.colorSecondaryPressed,"--n-color-focus":n?E(t,{alpha:Number(r.colorOpacitySecondaryHover)}):r.colorSecondaryHover,"--n-color-disabled":r.colorSecondary,"--n-ripple-color":`#0000`,"--n-text-color":t,"--n-text-color-hover":t,"--n-text-color-pressed":t,"--n-text-color-focus":t,"--n-text-color-disabled":t}}else if(X||Y){let e=$?r.textColor:u?r.textColorTertiary:r[Z(`color`,k)],t=p||e;X?(T[`--n-color`]=r.colorTertiary,T[`--n-color-hover`]=r.colorTertiaryHover,T[`--n-color-pressed`]=r.colorTertiaryPressed,T[`--n-color-focus`]=r.colorSecondaryHover,T[`--n-color-disabled`]=r.colorTertiary):(T[`--n-color`]=r.colorQuaternary,T[`--n-color-hover`]=r.colorQuaternaryHover,T[`--n-color-pressed`]=r.colorQuaternaryPressed,T[`--n-color-focus`]=r.colorQuaternaryHover,T[`--n-color-disabled`]=r.colorQuaternary),T[`--n-ripple-color`]=`#0000`,T[`--n-text-color`]=t,T[`--n-text-color-hover`]=t,T[`--n-text-color-pressed`]=t,T[`--n-text-color-focus`]=t,T[`--n-text-color-disabled`]=t}else T={"--n-color":p||r[Z(`color`,k)],"--n-color-hover":p?x(p):r[Z(`colorHover`,k)],"--n-color-pressed":p?Q(p):r[Z(`colorPressed`,k)],"--n-color-focus":p?x(p):r[Z(`colorFocus`,k)],"--n-color-disabled":p||r[Z(`colorDisabled`,k)],"--n-ripple-color":p||r[Z(`rippleColor`,k)],"--n-text-color":N||(p?r.textColorPrimary:u?r.textColorTertiary:r[Z(`textColor`,k)]),"--n-text-color-hover":N||(p?r.textColorHoverPrimary:r[Z(`textColorHover`,k)]),"--n-text-color-pressed":N||(p?r.textColorPressedPrimary:r[Z(`textColorPressed`,k)]),"--n-text-color-focus":N||(p?r.textColorFocusPrimary:r[Z(`textColorFocus`,k)]),"--n-text-color-disabled":N||(p?r.textColorDisabledPrimary:r[Z(`textColorDisabled`,k)])};let A={"--n-border":`initial`,"--n-border-hover":`initial`,"--n-border-pressed":`initial`,"--n-border-focus":`initial`,"--n-border-disabled":`initial`};A=s?{"--n-border":`none`,"--n-border-hover":`none`,"--n-border-pressed":`none`,"--n-border-focus":`none`,"--n-border-disabled":`none`}:{"--n-border":r[Z(`border`,k)],"--n-border-hover":r[Z(`borderHover`,k)],"--n-border-pressed":r[Z(`borderPressed`,k)],"--n-border-focus":r[Z(`borderFocus`,k)],"--n-border-disabled":r[Z(`borderDisabled`,k)]};let{[Z(`height`,l)]:j,[Z(`fontSize`,l)]:H,[Z(`padding`,l)]:_,[Z(`paddingRound`,l)]:F,[Z(`iconSize`,l)]:P,[Z(`borderRadius`,l)]:a,[Z(`iconMargin`,l)]:U,waveOpacity:i}=r,z={"--n-width":h&&!s?j:`initial`,"--n-height":s?`initial`:j,"--n-font-size":H,"--n-padding":h||s?`initial`:v?F:_,"--n-icon-size":P,"--n-icon-margin":U,"--n-border-radius":s?`initial`:h||v?j:a};return{"--n-bezier":t,"--n-bezier-ease-out":n,"--n-ripple-duration":R,"--n-opacity-disabled":S,"--n-wave-opacity":i,...C,...T,...A,...z}}),A=d?D(`button`,P(()=>{let t=``,{dashed:n,type:r,ghost:R,text:S,color:D,round:g,circle:I,textColor:o,secondary:d,tertiary:s,quaternary:p,strong:v}=e;n&&(t+=`a`),R&&(t+=`b`),S&&(t+=`c`),g&&(t+=`d`),I&&(t+=`e`),d&&(t+=`f`),s&&(t+=`g`),p&&(t+=`h`),v&&(t+=`i`),D&&(t+=`j${l(D)}`),o&&(t+=`k${l(o)}`);let{value:h}=G;return t+=`l${h[0]}`,t+=`m${r[0]}`}),k,e):void 0;return{selfElRef:t,waveElRef:n,mergedClsPrefix:p,mergedFocusable:N,mergedSize:G,showBorder:I,enterPressed:r,rtlEnabled:$,handleMousedown:K,handleKeydown:c,handleBlur:C,handleKeyup:Y,handleClick:X,customColorCssVars:P(()=>{let{color:t}=e;if(!t)return null;let n=x(t);return{"--n-border-color":t,"--n-border-color-hover":n,"--n-border-color-pressed":Q(t),"--n-border-color-focus":n,"--n-border-color-disabled":t}}),cssVars:d?void 0:k,themeClass:A?.themeClass,onRender:A?.onRender}},render(){let{mergedClsPrefix:e,tag:t,onRender:n}=this;n?.();let r=h(this.$slots.default,t=>t&&(W(),a(`span`,{class:N(`${e}-button__content`)},[I(()=>t)],2)));return W(),_(t,{ref:`selfElRef`,class:N([this.themeClass,`${e}-button`,`${e}-button--${this.type}-type`,`${e}-button--${this.mergedSize}-type`,this.rtlEnabled&&`${e}-button--rtl`,this.disabled&&`${e}-button--disabled`,this.block&&`${e}-button--block`,this.enterPressed&&`${e}-button--pressed`,!this.text&&this.dashed&&`${e}-button--dashed`,this.color&&`${e}-button--color`,this.secondary&&`${e}-button--secondary`,this.loading&&`${e}-button--loading`,this.ghost&&`${e}-button--ghost`]),tabindex:this.mergedFocusable?0:-1,type:this.attrType,style:A(this.cssVars),disabled:this.disabled,onClick:this.handleClick,onBlur:this.handleBlur,onMousedown:this.handleMousedown,onKeyup:this.handleKeyup,onKeydown:this.handleKeydown},{default:L(()=>[I(()=>this.iconPlacement===`right`&&r),H(q,{width:!0},{default:()=>h(this.$slots.icon,t=>(this.loading||this.renderIcon||t)&&(W(),a(`span`,{class:N(`${e}-button__icon`),style:A({margin:v(this.$slots.default)?`0`:``})},[H(o,null,{default:()=>this.loading?(W(),_(d,z({clsPrefix:e,key:`loading`,class:`${e}-icon-slot`,strokeWidth:20},this.spinProps),null,16,[`clsPrefix`,`class`])):(W(),a(`div`,{key:`icon`,class:N(`${e}-icon-slot`),role:`none`},[this.renderIcon?(W(),a(k,{key:0},[I(()=>this.renderIcon())],64)):(W(),a(k,{key:1},[I(()=>t)],64))],2))},1024)],6)))},1024),I(()=>this.iconPlacement===`left`&&r),this.text?I(()=>null):(W(),_(f,{key:0,ref:`waveElRef`,clsPrefix:e},null,8,[`clsPrefix`])),this.showBorder?(W(),a(`div`,{key:2,"aria-hidden":!0,class:N(`${e}-button__border`),style:A(this.customColorCssVars)},null,6)):I(()=>null),this.showBorder?(W(),a(`div`,{key:4,"aria-hidden":!0,class:N(`${e}-button__state-border`),style:A(this.customColorCssVars)},null,6)):I(()=>null)]),_:2},1032,[`class`,`tabindex`,`type`,`style`,`disabled`,`onClick`,`onBlur`,`onMousedown`,`onKeyup`,`onKeydown`])}}),re=O;export{re as n,O as t};

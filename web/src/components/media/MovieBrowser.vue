@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, currentUserId, movieQuery } from '@/api/client'
 import { on } from '@/stores/events'
@@ -7,8 +7,11 @@ import { toast, toastError } from '@/stores/toast'
 import AppIcon from '@/components/common/AppIcon.vue'
 import PosterCard from './PosterCard.vue'
 import MovieRow from './MovieRow.vue'
+import BrowseFilters from './BrowseFilters.vue'
+import { useMovieWindow } from '@/composables/useMovieWindow'
+import { deferScroll } from '@/utils/scroll'
+import { fmtNum } from '@/utils/format'
 
-const LIMIT = 60
 const route = useRoute()
 const router = useRouter()
 const uid = computed(() => currentUserId.value)
@@ -18,32 +21,46 @@ const fixedFilter = computed(() => (mode.value === 'favorites' ? 'IsFavorite' : 
 const chipFilter = ref('')
 const effectiveFilter = computed(() => fixedFilter.value || chipFilter.value)
 
-const localSearch = ref(mode.value === 'search' ? String(route.query.q || '') : '')
-const searchLabel = ref(mode.value === 'search' ? String(route.query.q || '') : '')
+const localSearch = ref('')
+const searchLabel = ref('')
 const sortBy = ref('SortName')
 const order = ref('Ascending')
+const activeGenre = ref('')
+const year = ref('')
 const viewMode = ref(typeof localStorage !== 'undefined' && localStorage.getItem('embynext_view') === 'list' ? 'list' : 'poster')
 const selectMode = ref(false)
 const selectedIds = ref(new Set())
 const batching = ref(false)
+const processed = ref(0)
 
-const state = reactive({ items: [], total: null, start: 0, loading: false, done: false })
-const loadError = ref('')
-const sentinel = ref(null)
 const libraryName = ref(String(route.query.name || ''))
-const libraryId = ref(mode.value === 'library' ? String(route.params.id) : mode.value === 'movies' ? String(route.query.library || '') : '')
+const libraryId = ref('')
 const views = ref([])
-
-let observer = null
-let seq = 0
-let request = null
-let retryTimer = null
-
 const showLibraryPills = computed(() => mode.value === 'movies')
 const showFilterChips = computed(() => !fixedFilter.value)
-const showControls = computed(() => mode.value !== 'collection')
-const showBatch = computed(() => ['movies', 'library', 'search', 'favorites', 'watched', 'person'].includes(mode.value))
-const activeGenre = computed(() => (mode.value === 'movies' ? String(route.query.genre || '').trim() : ''))
+
+const {
+  container, metrics, total, geometry, range, visible, error: loadError, loading,
+  seen, loadedCount, findItem, reload, retry,
+} = useMovieWindow(viewMode, (start, limit, signal) => {
+  const query = movieQuery({
+    Recursive: true, IncludeItemTypes: 'Movie', StartIndex: start, Limit: limit,
+    SortBy: sortBy.value, SortOrder: order.value, ParentId: libraryId.value,
+    PersonIds: mode.value === 'person' ? route.params.personId : '',
+    SearchTerm: searchLabel.value, Genres: activeGenre.value, Years: year.value,
+    Filters: effectiveFilter.value,
+  })
+  return api('/Users/' + uid.value + '/Items?' + query, { signal })
+})
+
+const ready = deferScroll()
+watch([total, loadError], ready, { once: true, flush: 'post' })
+onBeforeUnmount(ready)
+const allSelected = computed(() => loadedCount.value > 0 && selectedIds.value.size === loadedCount.value)
+const statusText = computed(() => {
+  if (total.value === null) return loading.value ? '正在加载…' : ''
+  return total.value ? fmtNum(loadedCount.value) + ' / ' + fmtNum(total.value) + ' 部' : '共 0 部'
+})
 
 const title = computed(() => {
   switch (mode.value) {
@@ -57,26 +74,6 @@ const title = computed(() => {
   }
 })
 
-const eyebrow = computed(() => ({
-  movies: activeGenre.value ? '类型' : '媒体库',
-  library: '媒体库',
-  search: '全局搜索',
-  favorites: '个人片单',
-  watched: '观看记录',
-  person: '影人',
-}[mode.value] || '影片'))
-
-const subtitle = computed(() => ({
-  movies: activeGenre.value
-    ? `类型「${activeGenre.value}」下的全部影片，可按媒体库二次筛选`
-    : '按标题、入库时间、年份、评分与时长排序，支持筛选与批量操作',
-  library: '当前媒体库的全部影片',
-  search: '跨全部媒体库搜索标题、番号、演员与标签',
-  favorites: '当前账号收藏的影片，跨设备实时同步',
-  watched: '当前账号标记为已看的影片，跨设备实时同步',
-  person: '该演员参与的全部影片',
-}[mode.value] || ''))
-
 const chips = [
   { value: '', label: '全部' },
   { value: 'IsFavorite', label: '收藏' },
@@ -84,127 +81,59 @@ const chips = [
   { value: 'IsUnplayed', label: '未看' },
 ]
 
-const initialLoading = computed(() => state.total === null && state.loading && !loadError.value)
-const allSelected = computed(() => state.items.length > 0 && selectedIds.value.size === state.items.length)
+function readQuery() {
+  searchLabel.value = localSearch.value = String(route.query.q || '').trim()
+  libraryId.value = mode.value === 'library' ? String(route.params.id) :
+    mode.value === 'movies' ? String(route.query.library || '') : ''
+  chipFilter.value = chips.find(c => c.value === route.query.filter)?.value || ''
+  activeGenre.value = String(route.query.genre || '')
+  year.value = String(route.query.year || '')
+  sortBy.value = String(route.query.sort || 'SortName')
+  order.value = route.query.order === 'Descending' ? 'Descending' : 'Ascending'
+}
 
-const statusText = computed(() => {
-  if (state.total === null) return state.loading ? '正在加载…' : ''
-  if (state.total === 0) return '共 0 部'
-  if (state.done) return `已全部加载 ${state.items.length} / ${state.total} 部`
-  return `已加载 ${state.items.length} / ${state.total} 部，继续下滑加载更多`
+readQuery()
+const queryPath = () => router.resolve({
+  path: route.path,
+  query: {
+    name: route.query.name, q: searchLabel.value || undefined,
+    genre: activeGenre.value || undefined, year: year.value || undefined,
+    library: showLibraryPills.value && libraryId.value || undefined,
+    filter: chipFilter.value || undefined,
+    sort: sortBy.value === 'SortName' ? undefined : sortBy.value,
+    order: order.value === 'Descending' ? order.value : undefined,
+  },
+}).fullPath
+
+watch(() => route.query, () => {
+  if (route.fullPath === queryPath()) return
+  readQuery()
+  selectedIds.value.clear()
+  reload()
 })
 
-function buildQuery() {
-  const p = {
-    Recursive: 'true',
-    IncludeItemTypes: 'Movie',
-    StartIndex: state.start,
-    Limit: LIMIT,
-    SortBy: sortBy.value,
-    SortOrder: order.value,
-  }
-  if (mode.value === 'library') p.ParentId = libraryId.value
-  else if (mode.value === 'movies' && libraryId.value) p.ParentId = libraryId.value
-  if (mode.value === 'person' && route.params.personId) p.PersonIds = String(route.params.personId)
-  if (activeGenre.value) p.Genres = activeGenre.value
-  const term = localSearch.value.trim()
-  if (term) p.SearchTerm = term
-  if (effectiveFilter.value) p.Filters = effectiveFilter.value
-  return movieQuery(p)
-}
-
-function disconnectObserver() {
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
-}
-
-function startObserver() {
-  disconnectObserver()
-  if (!sentinel.value || typeof IntersectionObserver === 'undefined') return
-  observer = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (entry.isIntersecting) loadMore()
-    }
-  }, { rootMargin: '600px 0px' })
-  observer.observe(sentinel.value)
-}
-
-async function loadMore() {
-  if (state.loading || state.done) return
-  const mySeq = seq
-  const ctrl = new AbortController()
-  request = ctrl
-  state.loading = true
-  loadError.value = ''
-  try {
-    const res = await api(`/Users/${uid.value}/Items?${buildQuery()}`, { signal: ctrl.signal })
-    if (mySeq !== seq) return
-    const list = res.Items || []
-    state.total = res.TotalRecordCount
-    if (list.length) state.items.push(...list)
-    state.start += list.length
-    if (!list.length || state.start >= state.total || list.length < LIMIT) state.done = true
-    if (!state.done) {
-      await nextTick()
-      if (mySeq !== seq) return
-      const el = sentinel.value
-      if (el && typeof el.getBoundingClientRect === 'function' && el.getBoundingClientRect().top < (window.innerHeight + 600)) {
-        clearTimeout(retryTimer)
-        retryTimer = setTimeout(() => { if (mySeq === seq) loadMore() }, 30)
-      }
-    }
-  } catch (err) {
-    if (mySeq !== seq || ctrl.signal.aborted) return
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
-  } finally {
-    if (request === ctrl) {
-      request = null
-      state.loading = false
-    }
-  }
-}
-
-function reload() {
-  if (request) {
-    try { request.abort() } catch (e) { /* ignore */ }
-    request = null
-  }
-  clearTimeout(retryTimer)
-  seq++
-  state.items = []
-  state.total = null
-  state.start = 0
-  state.done = false
-  state.loading = false
-  loadError.value = ''
-  selectedIds.value = new Set()
-  loadMore()
-}
-
 function applySearch() {
-  const q = localSearch.value.trim()
-  if (mode.value === 'search') searchLabel.value = q
+  searchLabel.value = localSearch.value.trim()
+  selectedIds.value.clear()
   reload()
+  const next = queryPath()
+  if (next !== route.fullPath) router.replace(next)
 }
 
-function setChip(value) {
-  if (chipFilter.value === value) return
-  chipFilter.value = value
-  reload()
+function setFacets(genre, nextYear) {
+  activeGenre.value = genre
+  year.value = nextYear
+  applySearch()
 }
 
-function setSort(value) {
-  if (sortBy.value === value) return
-  sortBy.value = value
-  reload()
+function resetFilters() {
+  localSearch.value = chipFilter.value = ''
+  if (showLibraryPills.value) libraryId.value = ''
+  setFacets('', '')
 }
 
-function toggleOrder() {
-  order.value = order.value === 'Ascending' ? 'Descending' : 'Ascending'
-  reload()
+function backToTop() {
+  window.scrollTo(0, 0)
 }
 
 function setView(v) {
@@ -212,31 +141,22 @@ function setView(v) {
   try { localStorage.setItem('embynext_view', v) } catch (e) { /* ignore */ }
 }
 
-function clearGenre() {
-  router.push({ name: 'movies' })
-}
-
-function pickLibrary(id) {
-  if (libraryId.value === id) return
-  libraryId.value = id
-  reload()
-}
-
 function toggleSelectMode() {
+  if (batching.value) return
   selectMode.value = !selectMode.value
   selectedIds.value = new Set()
 }
 
 function toggleSelect(id) {
-  const next = new Set(selectedIds.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  selectedIds.value = next
+  if (batching.value) return
+  if (selectedIds.value.has(id)) selectedIds.value.delete(id)
+  else selectedIds.value.add(id)
 }
 
 function toggleSelectAll() {
+  if (batching.value) return
   if (allSelected.value) selectedIds.value = new Set()
-  else selectedIds.value = new Set(state.items.map((it) => String(it.Id)))
+  else selectedIds.value = new Set(seen)
 }
 
 function applyUserData(item, data) {
@@ -271,7 +191,7 @@ async function toggleFavorite(item) {
   try {
     const data = await api(`/Users/${uid.value}/FavoriteItems/${item.Id}`, { method: on_ ? 'DELETE' : 'POST' })
     applyUserData(item, data)
-    if (effectiveFilter.value && !matchesFilter(item)) reload()
+    if (effectiveFilter.value && !matchesFilter(item)) invalidate()
   } catch (err) { toastError(err) }
 }
 
@@ -280,7 +200,7 @@ async function togglePlayed(item) {
   try {
     const data = await api(`/Users/${uid.value}/PlayedItems/${item.Id}`, { method: on_ ? 'DELETE' : 'POST' })
     applyUserData(item, data)
-    if (effectiveFilter.value && !matchesFilter(item)) reload()
+    if (effectiveFilter.value && !matchesFilter(item)) invalidate()
   } catch (err) { toastError(err) }
 }
 
@@ -301,29 +221,35 @@ async function applyBulk(action) {
   if (batching.value || !selectedIds.value.size) return
   const def = ACTIONS[action]
   const queue = Array.from(selectedIds.value)
+  const owner = uid.value
+  let cursor = 0
+  processed.value = 0
   batching.value = true
   let ok = 0
   let failed = 0
   const worker = async () => {
-    while (queue.length) {
-      const id = queue.shift()
+    while (cursor < queue.length && uid.value === owner) {
+      const id = queue[cursor++]
       try {
         const data = await api(def.path(id), { method: def.method })
-        const item = state.items.find((it) => String(it.Id) === id)
+        const item = findItem(id)
         if (item) applyUserData(item, data)
         ok++
       } catch (err) {
         failed++
-        if (err && !err.handled) toastError(err)
+        if (err.handled) break
+      } finally {
+        processed.value++
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
+  if (owner !== uid.value) return
   batching.value = false
   selectMode.value = false
   selectedIds.value = new Set()
   toast(failed ? `已更新 ${ok} 部，${failed} 部失败` : `已更新 ${ok} 部影片`, failed ? 'error' : 'success')
-  if (effectiveFilter.value && actionAffectsFilter(action, effectiveFilter.value)) reload()
+  if (refreshPending || actionAffectsFilter(action, effectiveFilter.value)) invalidate()
 }
 
 async function loadViews() {
@@ -337,33 +263,43 @@ async function loadViews() {
   } catch (e) { /* library pills are optional */ }
 }
 
-let offUserData = null
+let offUserData
+let refreshPending = false
+let refreshQueued = false
+let disposed = false
+
+// A single server message can describe many changed items. Coalesce those
+// changes and keep the current offset when membership needs rechecking.
+function invalidate() {
+  if (disposed || refreshQueued) return
+  refreshPending = true
+  if (batching.value) return
+  refreshQueued = true
+  queueMicrotask(() => {
+    refreshQueued = false
+    if (disposed || !refreshPending || batching.value) return
+    refreshPending = false
+    selectedIds.value.clear()
+    reload(true)
+  })
+}
 
 onMounted(() => {
-  offUserData = on('user-data', (change) => {
+  offUserData = on('user-data', change => {
     const id = String(change.ItemId)
-    const item = state.items.find((it) => String(it.Id) === id)
-    if (item) {
-      if (!item.UserData) item.UserData = {}
-      if (typeof change.IsFavorite === 'boolean') item.UserData.IsFavorite = change.IsFavorite
-      if (typeof change.Played === 'boolean') item.UserData.Played = change.Played
-    }
+    const item = findItem(id)
     const match = membershipMatch(change)
+    if (item) applyUserData(item, change)
     if (match === null) return
-    const listed = state.items.some((it) => String(it.Id) === id)
-    if (state.loading || !state.done || listed !== match) reload()
+    const uncertain = !item && (loading.value || seen.has(id) || total.value > loadedCount.value)
+    if (uncertain || !!item !== match) invalidate()
   })
-  if (mode.value === 'movies' || mode.value === 'library') loadViews()
-  startObserver()
-  loadMore()
+  if (showLibraryPills.value || mode.value === 'library') loadViews()
 })
 
 onBeforeUnmount(() => {
-  seq++
-  clearTimeout(retryTimer)
-  if (request) { try { request.abort() } catch (e) { /* ignore */ } }
-  disconnectObserver()
-  if (offUserData) offUserData()
+  disposed = true
+  offUserData?.()
 })
 </script>
 
@@ -371,17 +307,15 @@ onBeforeUnmount(() => {
   <div class="mc-page browse-page">
     <header class="mc-page-head">
       <div>
-        <div class="mc-eyebrow">{{ eyebrow }}</div>
         <h1 class="mc-page-title">{{ title }}</h1>
-        <p class="mc-page-sub">{{ subtitle }}</p>
       </div>
-      <div v-if="state.total !== null" class="mc-head-count">
-        <span class="mc-head-count-num">{{ state.total.toLocaleString('zh-CN') }}</span>
+      <div v-if="total !== null" class="mc-head-count">
+        <span class="mc-head-count-num">{{ total.toLocaleString('zh-CN') }}</span>
         <span class="mc-head-count-label">部影片</span>
       </div>
     </header>
 
-    <div v-if="showControls" class="mc-toolbar">
+    <div class="mc-toolbar">
       <div v-if="showLibraryPills && views.length" class="mc-lib-pills" role="tablist" aria-label="媒体库">
         <button
           class="mc-lib-pill"
@@ -389,7 +323,7 @@ onBeforeUnmount(() => {
           type="button"
           role="tab"
           :aria-selected="!libraryId"
-          @click="pickLibrary('')"
+          @click="libraryId = ''; applySearch()"
         >全部</button>
         <button
           v-for="lib in views"
@@ -399,7 +333,7 @@ onBeforeUnmount(() => {
           type="button"
           role="tab"
           :aria-selected="libraryId === String(lib.Id)"
-          @click="pickLibrary(String(lib.Id))"
+          @click="libraryId = String(lib.Id); applySearch()"
         >
           {{ lib.Name }}
           <span class="mc-lib-pill-count">{{ Number(lib.RecursiveItemCount || 0).toLocaleString('zh-CN') }}</span>
@@ -411,17 +345,15 @@ onBeforeUnmount(() => {
           <AppIcon name="search" size="sm" />
           <input
             v-model="localSearch"
+            placeholder="标题、番号、演员或标签"
             type="search"
-            :placeholder="mode === 'search' ? '在当前搜索中继续筛选' : '在当前列表内搜索标题 / 番号 / 演员'"
             aria-label="在当前列表内搜索"
             autocomplete="off"
           />
           <button class="mc-search-apply" type="submit">搜索</button>
         </form>
 
-        <button v-if="activeGenre" class="mc-chip active" type="button" title="清除类型筛选" @click="clearGenre">
-          类型：{{ activeGenre }} ×
-        </button>
+        <BrowseFilters :genre="activeGenre" :year="year" @change="setFacets" />
 
         <div v-if="showFilterChips" class="mc-chip-group" role="group" aria-label="筛选">
           <button
@@ -430,7 +362,8 @@ onBeforeUnmount(() => {
             class="mc-chip"
             :class="{ active: chipFilter === chip.value }"
             type="button"
-            @click="setChip(chip.value)"
+            :aria-pressed="chipFilter === chip.value"
+            @click="chipFilter = chip.value; applySearch()"
           >{{ chip.label }}</button>
         </div>
 
@@ -438,7 +371,7 @@ onBeforeUnmount(() => {
 
         <div class="mc-sort-group">
           <label class="sr-only" for="mc-sort-by">排序字段</label>
-          <select id="mc-sort-by" class="mc-select" :value="sortBy" @change="setSort($event.target.value)">
+          <select id="mc-sort-by" class="mc-select" v-model="sortBy" @change="applySearch">
             <option value="SortName">按标题</option>
             <option value="DateCreated">按入库时间</option>
             <option value="ProductionYear">按年份</option>
@@ -450,7 +383,7 @@ onBeforeUnmount(() => {
             type="button"
             :title="order === 'Ascending' ? '当前升序，点击切换为降序' : '当前降序，点击切换为升序'"
             :aria-label="order === 'Ascending' ? '切换为降序' : '切换为升序'"
-            @click="toggleOrder"
+            @click="order = order === 'Ascending' ? 'Descending' : 'Ascending'; applySearch()"
           >
             <AppIcon name="sort" size="sm" :class="order === 'Descending' ? 'flip' : ''" />
           </button>
@@ -476,91 +409,75 @@ onBeforeUnmount(() => {
         </div>
 
         <button
-          v-if="showBatch"
+          :disabled="batching"
           class="mc-select-toggle"
+          :aria-pressed="selectMode"
           :class="{ active: selectMode }"
           type="button"
           @click="toggleSelectMode"
         >
-          <AppIcon :name="selectMode ? 'check' : 'filter'" size="sm" />
+          <AppIcon :name="selectMode ? 'check' : 'checkCircle'" size="sm" />
           {{ selectMode ? '完成' : '批量管理' }}
         </button>
       </div>
     </div>
 
     <div class="mc-result-line">
-      <span class="mc-result-status">
-        <span v-if="state.loading && state.total === null" class="spinner" />
-        {{ statusText }}
-      </span>
-      <span v-if="state.loading && state.total !== null" class="mc-result-loading">
-        <span class="spinner" /> 加载中
-      </span>
+      <span class="mc-result-status">{{ statusText }}</span>
+      <span v-if="loading && total" class="mc-result-loading"><span class="spinner" /> 加载中</span>
+      <button v-else-if="year || activeGenre || chipFilter || searchLabel || (showLibraryPills && libraryId)"
+        class="mc-link-btn" @click="resetFilters">清除筛选</button>
     </div>
 
-    <div v-if="initialLoading" class="mc-poster-grid" aria-hidden="true">
-      <div v-for="i in 12" :key="i" class="mc-skeleton-card">
-        <div class="mc-skeleton-poster" />
-        <div class="mc-skeleton-line" />
-        <div class="mc-skeleton-line short" />
+    <div ref="container" class="mc-window" :style="{ height: total ? geometry.height + 'px' : undefined }"
+      :aria-busy="loading">
+      <div v-if="total" class="mc-window-grid" :style="{
+        top: 'calc(' + range.top + 'px - var(--shift, 0px))',
+        gridTemplateColumns: 'repeat(' + metrics.columns + ', minmax(0, 1fr))',
+        gridAutoRows: metrics.stride + 'px', columnGap: metrics.gap + 'px',
+      }">
+        <div v-for="{ index, item } in visible" :key="index" class="mc-slot">
+          <component
+            :is="viewMode === 'poster' ? PosterCard : MovieRow"
+            v-if="item"
+            :key="item.Id"
+            :item="item"
+            :quick-actions="viewMode === 'poster' || undefined"
+            :selectable="selectMode"
+            :selected="selectedIds.has(String(item.Id))"
+            @select="toggleSelect(String(item.Id))"
+            @toggle-favorite="toggleFavorite(item)"
+            @toggle-played="togglePlayed(item)"
+          />
+          <div v-else-if="viewMode === 'poster'" class="mc-skeleton-poster" />
+          <div v-else class="mc-skeleton-line" />
+        </div>
+      </div>
+      <div v-else-if="loading" class="mc-poster-grid" aria-hidden="true">
+        <div v-for="i in 12" :key="i" class="mc-skeleton-card">
+          <div class="mc-skeleton-poster" />
+          <div class="mc-skeleton-line" />
+        </div>
+      </div>
+      <div v-else-if="total === 0" class="mc-empty">
+        <div class="mc-empty-icon"><AppIcon name="film" size="lg" /></div>
+        <div class="mc-empty-title">没有找到影片</div>
+        <div class="mc-empty-desc">尝试更换筛选条件或搜索关键词。</div>
+      </div>
+      <div v-if="loadError" class="mc-window-error" role="alert">
+        <AppIcon name="alert" /> {{ loadError }}
+        <button class="mc-link-btn" type="button" @click="retry">重新加载</button>
       </div>
     </div>
-
-    <template v-else-if="state.items.length">
-      <div v-if="viewMode === 'poster'" class="mc-poster-grid">
-        <PosterCard
-          v-for="item in state.items"
-          :key="item.Id"
-          :item="item"
-          :selectable="selectMode"
-          :selected="selectedIds.has(String(item.Id))"
-          @select="toggleSelect(String(item.Id))"
-        />
-      </div>
-      <div v-else class="mc-list">
-        <MovieRow
-          v-for="item in state.items"
-          :key="item.Id"
-          :item="item"
-          :selectable="selectMode"
-          :selected="selectedIds.has(String(item.Id))"
-          @select="toggleSelect(String(item.Id))"
-          @toggle-favorite="toggleFavorite(item)"
-          @toggle-played="togglePlayed(item)"
-        />
-      </div>
-      <div v-if="loadError" class="mc-inline-error">
-        <span>{{ loadError }}</span>
-        <button class="mc-link-btn" type="button" @click="loadMore">重试</button>
-      </div>
-    </template>
-
-    <div v-else-if="loadError" class="mc-empty">
-      <div class="mc-empty-icon"><AppIcon name="alert" size="lg" /></div>
-      <div class="mc-empty-title">加载失败</div>
-      <div class="mc-empty-desc">{{ loadError }}</div>
-      <button class="mc-btn primary" type="button" @click="reload">重新加载</button>
-    </div>
-
-    <div v-else-if="state.total === 0 && !state.loading" class="mc-empty">
-      <div class="mc-empty-icon"><AppIcon name="film" size="lg" /></div>
-      <div class="mc-empty-title">没有找到影片</div>
-      <div class="mc-empty-desc">尝试更换筛选条件或搜索关键词。</div>
-      <button
-        v-if="effectiveFilter || localSearch"
-        class="mc-btn"
-        type="button"
-        @click="chipFilter = ''; localSearch = ''; reload()"
-      >清除筛选</button>
-    </div>
-
-    <div ref="sentinel" class="mc-sentinel" aria-hidden="true" />
+    <button v-if="range.anchor > 0 && !selectMode" class="mc-return" aria-label="回到顶部" @click="backToTop">
+      <AppIcon name="arrowLeft" />
+    </button>
 
     <Transition name="bulk">
       <div v-if="selectMode" class="mc-bulk-bar">
         <div class="mc-bulk-info">
-          <span class="mc-bulk-count">已选 {{ selectedIds.size }} 部</span>
-          <button class="mc-link-btn" type="button" @click="toggleSelectAll">
+          <span class="mc-bulk-count">{{ batching ? '处理中 ' + processed + ' /' : '已选' }} {{ selectedIds.size }} 部</span>
+          <button class="mc-link-btn" type="button" :disabled="batching" @click="toggleSelectAll">
             {{ allSelected ? '取消全选' : '全选已加载' }}
           </button>
         </div>

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { NInput } from 'naive-ui'
+import { NInput, NPagination } from 'naive-ui'
 import { api, movieQuery } from '@/api/client'
 import { toastError } from '@/stores/toast'
 import { fmtBytes, fmtNum } from '@/utils/format'
@@ -28,6 +28,10 @@ let debounceTimer = null
 let autoTimer = null
 
 const lines = computed(() => (data.value && data.value.lines) || [])
+const logPage = ref(1)
+const pageSize = 100
+const logStart = computed(() => (logPage.value - 1) * pageSize)
+const visibleLines = computed(() => lines.value.slice(logStart.value, logStart.value + pageSize))
 const hasFilter = computed(() => !!(level.value || query.value.trim()))
 
 function lineLevel(line) {
@@ -47,7 +51,11 @@ async function load() {
     })
     const res = await api(`/EmbyNext/Admin/Logs?${qs}`)
     if (mySeq !== loadSeq) return
+    const lastPage = Math.max(1, Math.ceil(lines.value.length / pageSize))
+    const follow = logPage.value === lastPage
     data.value = res
+    const count = Math.max(1, Math.ceil(lines.value.length / pageSize))
+    logPage.value = follow ? count : Math.min(count, logPage.value)
   } catch (err) {
     if (mySeq !== loadSeq) return
     if (err && !err.handled) toastError(err)
@@ -67,7 +75,9 @@ watch(auto, (on) => {
   autoTimer = null
   if (on) {
     load()
-    autoTimer = setInterval(load, 5000)
+    autoTimer = setInterval(() => {
+      if (!document.hidden && !loading.value) load()
+    }, 5000)
   }
 })
 
@@ -156,11 +166,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-else class="ad-log-list" role="log" aria-live="off">
-          <div v-for="(line, idx) in lines" :key="idx" class="ad-log-line" :class="'lv-' + lineLevel(line)">
-            <span class="ad-log-no mono">{{ idx + 1 }}</span>
+          <div v-for="(line, idx) in visibleLines" :key="idx" class="ad-log-line" :class="'lv-' + lineLevel(line)">
+            <span class="ad-log-no mono">{{ logStart + idx + 1 }}</span>
             <span class="ad-log-text mono">{{ line }}</span>
           </div>
         </div>
+        <n-pagination v-if="lines.length > pageSize" v-model:page="logPage" :page-size="pageSize"
+          :item-count="lines.length" :page-slot="5" size="small" />
       </section>
     </template>
   </div>

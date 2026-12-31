@@ -1,4 +1,5 @@
 <script setup>
+import '@/styles/media.css'
 import { useRoute, useRouter } from 'vue-router'
 import { logout, session } from '@/api/client'
 import { initialOf } from '@/utils/format'

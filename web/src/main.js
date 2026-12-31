@@ -3,7 +3,6 @@ import App from './App.vue'
 import router from './router'
 import { bootSession, setUnauthorizedHandler } from './api/client'
 import './styles/tokens.css'
-import './styles/media.css'
 
 setUnauthorizedHandler(() => {
   const current = router.currentRoute.value

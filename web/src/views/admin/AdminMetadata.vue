@@ -1,67 +1,24 @@
 <script setup>
-import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, reactive, ref } from 'vue'
 import { NDataTable, NDrawer, NDrawerContent, NInput, NInputNumber, NModal, NSelect, NSpin } from 'naive-ui'
-import { api, movieQuery } from '@/api/client'
-import { pager } from '@/utils/labels'
+import { api } from '@/api/client'
+import { useAdminTable } from '@/composables/usePagedList'
 import { toast, toastError } from '@/stores/toast'
 import { fmtNum, fmtTime } from '@/utils/format'
 import { buildMetadataPatch } from '@/utils/metadata'
 import AppIcon from '@/components/common/AppIcon.vue'
 
-const PAGE_SIZE = 50
 
 const search = ref('')
-const page = ref(1)
-const total = ref(0)
-const rows = ref([])
-const loading = ref(false)
-const loadError = ref('')
 
-let loadSeq = 0
-let debounceTimer = null
+const {
+  page, total, totalPages, rows, loading, pagination, onPage,
+  load, loadError,
+} = useAdminTable('Resources', search, [], () => ({
+  SortBy: 'title', SortOrder: 'Ascending',
+}))
+
 let metaSeq = 0
-
-const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-
-async function load() {
-  const mySeq = ++loadSeq
-  loading.value = true
-  loadError.value = ''
-  try {
-    const qs = movieQuery({
-      Q: search.value.trim(),
-      SortBy: 'title',
-      SortOrder: 'Ascending',
-      StartIndex: (page.value - 1) * PAGE_SIZE,
-      Limit: PAGE_SIZE,
-    })
-    const res = await api(`/EmbyNext/Admin/Resources?${qs}`)
-    if (mySeq !== loadSeq) return
-    rows.value = (res && res.items) || []
-    total.value = (res && res.totalRecordCount) || 0
-  } catch (err) {
-    if (mySeq !== loadSeq) return
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
-    rows.value = []
-    total.value = 0
-  } finally {
-    if (mySeq === loadSeq) loading.value = false
-  }
-}
-
-watch(search, () => {
-  clearTimeout(debounceTimer)
-  page.value = 1
-  debounceTimer = setTimeout(load, 300)
-})
-
-function onPage(p) {
-  if (p === page.value) return
-  page.value = p
-  load()
-}
 
 /* Editor drawer */
 const drawerOpen = ref(false)
@@ -298,10 +255,7 @@ const rowProps = (row) => ({
   onClick: () => openEditor(row),
 })
 
-onMounted(load)
 onBeforeUnmount(() => {
-  clearTimeout(debounceTimer)
-  loadSeq++
   metaSeq++
 })
 </script>
@@ -350,6 +304,9 @@ onBeforeUnmount(() => {
         :data="rows"
         :loading="loading"
         :pagination="pagination"
+        virtual-scroll
+        :min-row-height="50"
+        max-height="max(320px, calc(100dvh - 340px))"
         :row-key="(row) => row.id"
         :row-props="rowProps"
         remote
@@ -364,7 +321,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <n-drawer :show="drawerOpen" :width="640" placement="right" @update:show="(v) => { if (!v) closeDrawer() }">
+    <n-drawer :show="drawerOpen" width="min(640px, 100vw)" placement="right" @update:show="(v) => { if (!v) closeDrawer() }">
       <n-drawer-content :title="meta ? (meta.title || `影片 #${meta.id}`) : '编辑元数据'" closable :native-scrollbar="false">
         <div v-if="metaLoading" class="ad-drawer-loading">
           <n-spin size="small" />

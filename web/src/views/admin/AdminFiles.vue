@@ -1,25 +1,26 @@
 <script setup>
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { NDataTable, NDrawer, NDrawerContent, NInput, NSelect, NSpin } from 'naive-ui'
-import { api, movieQuery } from '@/api/client'
+import { api } from '@/api/client'
 import { toastError } from '@/stores/toast'
 import { fmtBytes, fmtNum } from '@/utils/format'
-import { pager, versionLabel, resourceLabel, resourceStatusLabel } from '@/utils/labels'
+import { useAdminTable } from '@/composables/usePagedList'
+import { versionLabel, resourceLabel, resourceStatusLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
+import BatchActions from '@/components/admin/BatchActions.vue'
 
-const PAGE_SIZE = 50
+const checked = ref([])
 
-const search = ref('')
+
+const route = useRoute()
+const search = ref(String(route.query.q || ''))
+watch(() => route.query.q, q => { search.value = String(q || '') })
 const libraryId = ref(0)
 const status = ref('')
 const segmented = ref('')
 const sortBy = ref('movie')
 const order = ref('Ascending')
-const page = ref(1)
-const total = ref(0)
-const rows = ref([])
-const loading = ref(false)
-const loadError = ref('')
 const libraries = ref([])
 
 const libraryOptions = computed(() => [
@@ -44,12 +45,13 @@ const sortOptions = [
   { label: '按 ID', value: 'id' },
 ]
 
-let loadSeq = 0
-let debounceTimer = null
-let drawerSeq = 0
-
-const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+const {
+  page, total, totalPages, rows, loading, pagination, onPage,
+  load, loadError,
+} = useAdminTable('Files', search, [libraryId, status, segmented, sortBy, order], () => ({
+  LibraryId: libraryId.value || '', Status: status.value, Segmented: segmented.value,
+  SortBy: sortBy.value, SortOrder: order.value,
+}))
 
 async function loadLibraries() {
   try {
@@ -60,66 +62,24 @@ async function loadLibraries() {
   }
 }
 
-async function load() {
-  const mySeq = ++loadSeq
-  loading.value = true
-  loadError.value = ''
-  try {
-    const qs = movieQuery({
-      Q: search.value.trim(),
-      LibraryId: libraryId.value || '',
-      Status: status.value,
-      Segmented: segmented.value,
-      SortBy: sortBy.value,
-      SortOrder: order.value,
-      StartIndex: (page.value - 1) * PAGE_SIZE,
-      Limit: PAGE_SIZE,
-    })
-    const res = await api(`/EmbyNext/Admin/Files?${qs}`)
-    if (mySeq !== loadSeq) return
-    rows.value = (res && res.items) || []
-    total.value = (res && res.totalRecordCount) || 0
-  } catch (err) {
-    if (mySeq !== loadSeq) return
-    if (err && !err.handled) toastError(err)
-    loadError.value = (err && err.message) || '加载失败'
-    rows.value = []
-    total.value = 0
-  } finally {
-    if (mySeq === loadSeq) loading.value = false
-  }
-}
-
-watch(search, () => {
-  clearTimeout(debounceTimer)
-  page.value = 1
-  debounceTimer = setTimeout(load, 300)
-})
-watch([libraryId, status, segmented, sortBy], () => {
-  page.value = 1
-  load()
-})
-
-function onPage(p) {
-  if (p === page.value) return
-  page.value = p
-  load()
-}
-
 function toggleOrder() {
   order.value = order.value === 'Ascending' ? 'Descending' : 'Ascending'
-  page.value = 1
-  load()
 }
 
 function resetFilters() {
+  if (!search.value && !libraryId.value && !status.value && !segmented.value && sortBy.value === 'movie' && order.value === 'Ascending') {
+    onPage(1)
+    return
+  }
   search.value = ''
   libraryId.value = 0
   status.value = ''
   segmented.value = ''
-  page.value = 1
-  load()
+  sortBy.value = 'movie'
+  order.value = 'Ascending'
 }
+
+let drawerSeq = 0
 
 /* File detail drawer */
 const drawerOpen = ref(false)
@@ -181,6 +141,7 @@ function stop(fn) {
 }
 
 const columns = computed(() => [
+  { type: 'selection', width: 42, fixed: 'left' },
   {
     title: '文件',
     key: 'fileName',
@@ -243,16 +204,17 @@ const columns = computed(() => [
 
 const rowProps = (row) => ({
   style: 'cursor: pointer;',
-  onClick: () => openFile(row),
+  tabindex: 0,
+  onKeydown: event => {
+    if (event.target === event.currentTarget && event.key === 'Enter') openFile(row)
+  },
+  onClick: event => {
+    if (!event.target.closest('a, button, .n-checkbox, td:first-child')) openFile(row)
+  },
 })
 
-onMounted(() => {
-  loadLibraries()
-  load()
-})
+onMounted(loadLibraries)
 onBeforeUnmount(() => {
-  clearTimeout(debounceTimer)
-  loadSeq++
   drawerSeq++
 })
 </script>
@@ -262,7 +224,7 @@ onBeforeUnmount(() => {
     <header class="ad-page-head">
       <div>
         <h1>文件管理</h1>
-        <p>按 STRM 文件维度浏览路径、分段状态与所属影片，点击任意行查看文件详情</p>
+        <p>按路径或影片定位 STRM 文件，勾选后可复制路径或导出清单</p>
       </div>
       <div class="ad-head-actions">
         <button class="ad-btn" type="button" :disabled="loading" @click="load">
@@ -334,24 +296,29 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="ad-panel ad-table-panel">
+      <BatchActions v-model="checked" :loading="loading" :rows="rows" files />
       <n-data-table
+        v-model:checked-row-keys="checked"
         :columns="columns"
         :data="rows"
         :loading="loading"
         :pagination="pagination"
+        virtual-scroll
+        :min-row-height="50"
+        max-height="max(320px, calc(100dvh - 340px))"
         :row-key="(row) => row.id"
         :row-props="rowProps"
         remote
         :bordered="false"
         :single-line="true"
-        :scroll-x="960"
+        :scroll-x="1000"
         size="small"
         @update:page="onPage"
       />
       <div v-if="!loading && !rows.length" class="ad-empty-note">没有符合条件的文件</div>
     </div>
 
-    <n-drawer :show="drawerOpen" :width="560" placement="right" @update:show="(v) => { if (!v) closeDrawer() }">
+    <n-drawer :show="drawerOpen" width="min(560px, 100vw)" placement="right" @update:show="(v) => { if (!v) closeDrawer() }">
       <n-drawer-content :title="detail.fileName || '文件详情'" closable :native-scrollbar="false">
         <template v-if="drawerRow">
           <div class="ad-res-head">
