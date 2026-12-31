@@ -89,3 +89,29 @@
 - 前端 6 个规划中页面与「存储与缓存」的磁盘容量展示尚未接入这些接口（当前仍为占位/旧文案）。
 - `WriteNFO` 覆盖式写入不保留未建模的 NFO 字段；批量重写 NFO 未提供（逐片调用）。
 - 标签/演员的数据库级修改不会自动同步磁盘 NFO，重扫被修改的 NFO 时可能回退，需通过 WriteNFO 落盘。
+
+
+## 阶段 5：占位页面接入真实接口（2026-12-31）
+
+**新增 / 修改文件**
+- `web/src/views/admin/AdminFiles.vue`、`AdminDuplicates.vue`、`AdminMetadata.vue`、`AdminPeople.vue`、`AdminSettings.vue`、`AdminLogs.vue`：替换 6 个占位页；删除 `PlannedModule.vue`。
+- `web/src/views/admin/AdminStorage.vue`：接入 `/EmbyNext/Admin/Storage`（磁盘容量、索引计数、数据库/日志/缓存目录），保留内存与缓存清理。
+- `web/src/views/media/PeopleView.vue`、`TagsView.vue`：基于 `/EmbyNext/Facets` 的演员目录与类型/标签目录。
+- `web/src/components/media/MovieBrowser.vue`：支持 `genre` 查询参数过滤与类型芯片清除。
+- `web/src/router/index.js`、`web/src/layouts/AdminLayout.vue`、`MediaLayout.vue`：真实路由、导航分组（总览/媒体/资料/系统）、移除占位徽章、前台新增「演员」「标签」主导航。
+- `web/src/styles/admin.css`、`media.css`：新页面组件样式与响应式规则。
+- `internal/webui/webui.go`：`//go:embed all:static`，修复 Vite `_common-*.js` chunk 未嵌入导致后台加载 404。
+- 测试：`web/tests/media-directory.test.js`、`web/tests/router.test.js` 路由表用例、`internal/webui/webui_test.go`。
+
+**完成内容**
+- 后台 6 个占位模块全部改为真实功能页，存储页接入磁盘与目录统计；前台演员/标签目录替换占位并进入主导航；类型目录可筛选浏览。
+- 未新增或修改任何后端 API 与数据库 schema；`webui.go` 仅修正静态资源嵌入规则。
+
+**验证**
+- `cd web && npm test`：12/12 通过；`npm run build` 成功。
+- `go test ./internal/webui`、`go test ./... -count=1`、`go vet ./...` 通过。
+- Headless Chrome（真实 Go 服务 + 51 部影片夹具）走查：文件列表与详情抽屉、重复分组与空状态、元数据编辑保存并在写入 movie.nfo 后确认磁盘文件与重扫、演员/类型/标签页、重命名/合并弹窗、系统设置、日志、存储容量、前台演员/标签/类型筛选、普通账号访问后台 403；控制台错误 0；截图确认视觉一致。
+
+**遗留**
+- 日志自动刷新为轮询（5s），暂无流式推送；批量重写 NFO、后台操作审计日志未实现。
+- 演员与标签的数据库级修改不自动回写 NFO，仍需在元数据维护中写回。

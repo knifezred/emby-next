@@ -230,9 +230,45 @@ internal/webui/static/
 - Headless Chrome（1440×960 与 390×844）走查：登录、首页、电影海报墙/列表、详情与底部技术信息、合集创建、后台概览/媒体库/扫描/媒体资源/资源抽屉/异常/账号/存储/规划中、`/admin` 直达、移动端导航、普通账号访问后台被拦截并渲染 403；控制台无 JS 异常。
 - 管理端操作实测：触发用户新增弹窗并创建账号成功（重复用户名返回错误提示并保持弹窗）、资源搜索、批量选择浮条。
 
-### 9.4 遗留
+### 9.4 遗留（已由第 10 节解决）
 
-- 规划中模块（文件管理、重复文件、元数据维护、演员与标签管理、系统设置、日志）仍依赖后端接口，见第 8 节第 5 条清单。
-- 磁盘容量统计需 `GET /EmbyNext/Admin/Storage`，当前「存储与缓存」仅展示缓存、内存与媒体库挂载状态。
-- 演员目录、标签目录缺后端枚举接口，详情页演员可跳转「演员作品页」。
+- ~~规划中模块（文件管理、重复文件、元数据维护、演员与标签管理、系统设置、日志）仍依赖后端接口~~ → 第 10 节已全部接入真实接口。
+- ~~磁盘容量统计需 `GET /EmbyNext/Admin/Storage`~~ → 第 10 节已接入。
+- ~~演员目录、标签目录缺后端枚举接口~~ → 第 10 节已接入 `/EmbyNext/Facets` 并挂入主导航。
 - Docker 512 MiB 容器内存曲线、Hills/VidHub 真机回归未在本轮执行（本轮未改后端）。
+
+
+## 10. 占位页面接入真实接口（2026-12-31）
+
+在后端补全接口后，前端所有占位页面已替换为真实页面，并修复静态资源嵌入缺陷。
+
+### 10.1 后台（媒体管理中心）
+
+- `AdminFiles.vue`：文件管理，`GET /EmbyNext/Admin/Files` 服务端分页（50/页），支持关键词、媒体库、资源状态、CD 分段筛选与排序；点击行调用 `GET /Files/{id}` 打开文件详情抽屉（路径、大小、分段、资源状态、异常原因、所属影片）。
+- `AdminDuplicates.vue`：重复文件，`GET /Admin/Duplicates`（每类分组数 20/50/100 可调），番号 / 标题+年份 / 同文件名+大小三分类 Tabs，组内明细表与当前分类客户端过滤、空状态说明。
+- `AdminMetadata.vue`：元数据维护，`GET /Admin/Resources` 影片搜索分页；`GET /Admin/Metadata/{id}` 加载编辑抽屉（基础信息、类型/标签逗号输入、演职人员增删行）；`PATCH /EmbyNext/Items/{id}` 仅提交与当前值的差量，前端按后端规则校验；`POST /Admin/Metadata/WriteNFO` 确认弹窗可勾选写入后重扫。
+- `AdminPeople.vue`：演员与标签，`GET /Admin/People` 演员分页搜索/类型筛选/排序；`PATCH /People/{id}` 重命名与搜索选择目标合并；`GET /EmbyNext/Facets` 聚合类型/标签卡片列表，`POST /Admin/Facets/Rename|Delete` 重命名（含合并去重）与删除。
+- `AdminSettings.vue`：系统设置，`GET/PUT /Admin/Settings` 编辑服务名称、图片缓存上限（8–16384 MiB）、启动时扫描；保存后同步 `session.server.ServerName`；展示只读启动配置 KV。
+- `AdminLogs.vue`：日志，`GET /Admin/Logs` 支持行数（100–2000）、级别、关键词过滤，5 秒自动刷新开关、文件大小/截断提示、按级别着色与行号。
+- `AdminStorage.vue`：接入 `GET /Admin/Storage`，新增媒体库磁盘容量/可用空间/索引计数表（含使用率进度条与采集失败降级）、数据库/WAL/SHM、日志目录、图片缓存目录与 7 项指标卡；保留内存、图片缓存清理与阈值调整入口。
+- 路由与导航：6 个占位路由改为真实组件，`PlannedModule.vue` 删除；后台导航移除「规划中」徽章，分组调整为 总览 / 媒体 / 资料 / 系统。
+
+### 10.2 前台（影视媒体中心）
+
+- `PeopleView.vue`：演员目录，`GET /EmbyNext/Facets` 演员分页（60/页，加载更多）、姓名搜索（350ms 防抖），卡片展示姓名/类型/作品数并跳转演员作品页。
+- `TagsView.vue`：标签目录，展示类型与标签聚合计数，支持客户端过滤；点击类型跳转 `#/movies?genre=<name>`，点击标签跳转 `#/search?q=<name>`。
+- `MovieBrowser.vue` 支持 `genre` 查询参数（`Genres` 过滤），标题显示类型名并提供清除类型筛选按钮。
+- `MediaLayout.vue` 主导航新增「演员」「标签」（移动端抽屉同步），`#/people`、`#/tags` 不再使用占位页。
+
+### 10.3 构建与测试
+
+- 修复 `internal/webui/webui.go`：`//go:embed static` → `//go:embed all:static`。Vite 产出的公共 chunk `_common-*.js` 以 `_` 开头，按 Go embed 规则会被默认忽略导致后台按需加载 404；新增 `internal/webui/webui_test.go` 校验 index 入口与所有 chunk 相对依赖均存在。
+- 前端测试 12 个通过：新增 `media-directory.test.js`（演员目录分页与链接、标签目录跳转类型/标签）与路由表测试（6 个后台真实页面 + 演员/标签非占位）。
+- 真实服务 + Headless Chrome 走查：后台 6 个新页面 + 存储页 + 前台演员/标签/类型筛选页均正常渲染；实测文件抽屉、重复分组、元数据编辑保存、写入 movie.nfo（确认 NFO 文件更新并触发重扫）、演员重命名/合并弹窗、设置页、日志过滤、存储容量、普通账号访问后台跳转 403；控制台 JS 错误 0。
+
+### 10.4 遗留
+
+- 日志页无实时跟随（WebSocket/SSE），当前为手动/5 秒轮询刷新。
+- 元数据写 NFO 为逐片操作，尚无批量重写入口；演员/标签的数据库级修改不会自动回写磁盘 NFO。
+- 后台审计日志（谁在何时修改了元数据/设置/账号）尚未记录。
+- Docker 512 MiB 容器内存曲线与 Hills/VidHub 真机回归仍未执行。

@@ -17,7 +17,7 @@
 | 用户状态 | 收藏/取消、标记已看/取消；同账号跨端一致、不同账号隔离；重扫后保留；不会因浏览/详情/扫描写入播放记录 |
 | 合集 | BoxSet 查询、创建、重命名、添加/移出成员、删除合集；移出成员不删除影片 |
 | 增量扫描 | 目录签名比对跳过未变化目录、按 200～500 项批量提交、不可达或异常变空时保留原索引、单扫描队列 |
-| Web 与管理 | 自建 Web 拆分为「影视媒体中心」（`#/`：沉浸式首页、电影、搜索、演员作品、详情、收藏/已看、合集）与「媒体管理中心」（`#/admin/*`：概览、媒体库、扫描任务、媒体资源、异常与兼容、存储与缓存、账号；文件/重复/元数据/演员标签/设置/日志为占位页）；Vue 3 + Vite，管理端按需加载 Naive UI |
+| Web 与管理 | 自建 Web 拆分为「影视媒体中心」（`#/`：沉浸式首页、电影、演员目录、标签目录、搜索、演员作品、详情、收藏/已看、合集）与「媒体管理中心」（`#/admin/*`：概览、媒体库、扫描任务、媒体资源、文件管理、重复文件、异常与兼容、元数据维护、演员与标签、存储与缓存、账号、系统设置、日志，全部接入真实接口）；Vue 3 + Vite，管理端按需加载 Naive UI |
 | 兼容性观测 | 未实现路径按客户端/版本/路径模板/状态码写入 `compat_misses`，管理面板可查看 |
 | 扩展 | WebSocket 状态通知（`UserDataChanged`/`LibraryChanged`）、`NextUp` 返回合法空结构 |
 
@@ -211,7 +211,7 @@ cd web && npm run build                # 重新生成内嵌静态资源
 EMBYNEXT_PERF=1 go test ./internal/emby -run TestBrowseSeventyThousandMovies -v -count=1   # 7 万条基准
 ```
 
-前端测试覆盖：路由守卫（未登录跳转、普通账号访问后台被拦截、安全 `next` 校验）、搜索请求竞态（旧响应不覆盖新结果）、收藏/已看列表跨设备 WebSocket 状态同步。CI 在 Ubuntu 与 Windows 双矩阵执行前端测试与构建、`go mod verify`、`go vet` 与全部 Go 测试。
+前端测试覆盖：路由守卫（未登录跳转、普通账号访问后台被拦截、安全 `next` 校验）、后台真实页面路由表、搜索请求竞态（旧响应不覆盖新结果）、收藏/已看列表跨设备 WebSocket 状态同步、演员目录与标签目录渲染及跳转。另 `internal/webui` 测试校验内嵌静态资源与 chunk 依赖完整（防止 `_` 开头 chunk 被 `go:embed` 遗漏）。CI 在 Ubuntu 与 Windows 双矩阵执行前端测试与构建、`go mod verify`、`go vet` 与全部 Go 测试。
 
 测试覆盖：文件名归组全部用例、NFO 解析（空评分/演员外部 ID 隔离/容错）、增量扫描 ID 稳定性与异常保护、双前缀路由、登录（JSON/表单）、错误密码、注销后令牌失效、服务器 ID 重启不变、列表分页（7 条一页全量遍历无重复/无遗漏、大页 200 条不截断、稳定排序）、搜索、Latest 数组/空数组、Resume 空结构、Counts、详情与 MediaSources、资源扩展、图片与缺失状态、收藏/已看幂等与跨账号隔离、重扫保留状态、合集全生命周期（移出成员不删影片）、WebSocket 通知与未鉴权拒绝、兼容缺失记录。
 
@@ -227,8 +227,8 @@ internal/emby/          Emby 兼容 API、WebSocket、扩展与管理接口
 internal/webui/         内嵌 Web：serve index + /static 构建产物（由 web/ 构建生成）
 web/                    前端源码（Vue 3 + Vite + Vue Router + Naive UI 管理端）
   src/layouts/          MediaLayout（影视媒体中心）与 AdminLayout（媒体管理中心）
-  src/views/media/      前台页面：首页、电影/搜索/收藏/已看/演员作品、详情、合集、登录
-  src/views/admin/      后台页面：概览、媒体库、扫描、媒体资源、异常、账号、存储、规划中占位
+  src/views/media/      前台页面：首页、电影/搜索/收藏/已看、演员目录/作品、标签目录、详情、合集、登录
+  src/views/admin/      后台页面：概览、媒体库、扫描、媒体资源、文件、重复、元数据、演员与标签、异常、存储、账号、设置、日志
   src/components/       影视组件（海报卡片/行、人物卡片）与通用浮层
   tests/                Vitest 测试
 docs/frontend-split-plan.md   前后台拆分方案与确认决策
