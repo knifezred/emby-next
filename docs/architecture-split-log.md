@@ -115,3 +115,12 @@
 **遗留**
 - 日志自动刷新为轮询（5s），暂无流式推送；批量重写 NFO、后台操作审计日志未实现。
 - 演员与标签的数据库级修改不自动回写 NFO，仍需在元数据维护中写回。
+
+
+## 阶段 6：代码审查整改（2026-12-31）
+
+- 安全：`compat_misses` 有界队列且仅记录已认证请求；登录失败限流、bcrypt 并发上限、密码 ≥8 位；`/Users/Public` 限流；合集创建者/管理员权限；全站安全响应头与 CSP；WS Origin 校验；内部错误脱敏；数据目录/日志权限收紧。
+- 正确性：优雅关闭等待 Shutdown 与扫描结束；写队列支持请求 ctx、panic 恢复并回滚；Schema v3 `nfo_dirty` 与 UI 标记；NFO 写回 `.bak` 备份；图片缓存 `GetOpen` 避免淘汰竞态。
+- 性能：Facets 快照缓存与失效；重复检测窗口查询（约 300→6 查询）+ 缓存；缓存统计内存化、按 90% 水位批量淘汰；`GlobalStats` 单 SQL + 部分索引；`last_seen_at` 批量落库；WS 轻量 token 校验；合集批量 SQL；设置原子写；静态资源 gzip + immutable 缓存；扫描正则预编译。
+- 前端：标签/分页工具提取；元数据差量校验纯函数与 Vitest；`AdminResources` 迁移 `/EmbyNext/Admin/Resources`；`content-visibility` 优化长列表；清理死样式；概览/扫描轮询 5 秒。
+- 详情与遗留见 `docs/fix-summary-2026-12-31.md`。

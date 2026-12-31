@@ -6,6 +6,13 @@
 > - 未登录统一返回 `401`；不存在的资源 `404`；参数错误 `400`；名称冲突 `409`。
 > - 本次**未修改数据库 schema**（仍为 v2），未改动已有 Emby 兼容接口的响应结构（`/Genres` 由空壳改为真实聚合结果）。
 
+> **2026-12-31 安全与数据保护变更**
+> - 登录接口对单用户名与单 IP 做失败次数限流，超限返回 `429 TooManyRequests` 与 `Retry-After`；不再接受 URL query 中的密码；密码至少 8 个字符。
+> - 合集创建对登录用户开放，重命名/增删成员/删除仅允许创建者或管理员（其余 `403`）。
+> - `compat_misses` 只记录已认证客户端的未支持请求，队列有界并按最近 2000 条滚动清理。
+> - 元数据对象新增 `nfoDirty` 字段；`PATCH /EmbyNext/Items/{id}` 标记为 `true`，`WriteNFO` 清除。写回 NFO 前旧文件备份为 `<原名>.bak`。
+> - 全站响应增加 CSP / nosniff / frame-ancestors / Referrer-Policy 等安全头。
+
 ## 1. Facets 与 Genres
 
 ### `GET /EmbyNext/Facets`
@@ -110,7 +117,7 @@ Emby 兼容接口，返回真实类型列表：`{ "Items": [{ "Name": "剧情", 
   "officialRating": "", "studio": "...", "genres": ["剧情"], "tags": ["高清"],
   "people": [{ "id": 1, "name": "演员甲", "role": "角色A", "type": "Actor", "order": 0, "externalIds": { "imdb": "nm0001" } }],
   "providerIds": { "tmdb": "123456" }, "dirPath": "/media/...", "nfoPath": "/media/.../movie.nfo",
-  "hasNfo": true, "createdAt": "...", "updatedAt": "..."
+  "hasNfo": true, "nfoDirty": false, "createdAt": "...", "updatedAt": "..."
 }
 ```
 

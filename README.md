@@ -167,6 +167,13 @@ docker compose up -d --build
 
 补充接口的请求/响应与约束见 [docs/backend-api.md](./docs/backend-api.md)。
 
+## 安全与数据保护
+
+- 登录按用户名 / IP 做失败限流（429 + `Retry-After`），bcrypt 计算并发受限；密码至少 8 个字符；`/Users/Public` 有每 IP 频率限制。
+- 管理接口全部要求管理员；合集仅创建者或管理员可修改/删除；WebSocket 校验同源 Origin。
+- 全站安全响应头（CSP、nosniff、frame-ancestors、Referrer-Policy）；数据目录 0700、日志 0600。
+- 写回 `movie.nfo` 前自动备份为 `<原名>.bak`；元数据编辑会标记 `nfoDirty`，管理端显示「NFO 待写回」。
+
 ## 架构与资源控制
 
 - **存储**：SQLite WAL（`modernc.org/sqlite` 纯 Go 驱动），写入经单 goroutine 队列串行执行；读连接池 2 个；每连接 `cache_size=-8192`（8 MiB）；`busy_timeout=8000`、`synchronous=NORMAL`、`foreign_keys=ON`。
