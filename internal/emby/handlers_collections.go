@@ -51,7 +51,7 @@ func (s *Server) boxSetDTOByID(r *http.Request, w http.ResponseWriter, cid int64
 		} else if err.Error() == "sql: no rows in result set" {
 			writeNotFound(w, "collection not found")
 		} else {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 		}
 		return
 	}
@@ -160,6 +160,21 @@ func (s *Server) handleListCollections(w http.ResponseWriter, r *http.Request) {
 	s.serveBoxSets(w, r, uid, iq)
 }
 
+// canManageCollection enforces that collections are curated by their creator
+// or an administrator. Creating collections stays open to all signed-in users.
+func (s *Server) canManageCollection(w http.ResponseWriter, r *http.Request, auth *authContext, cid int64) bool {
+	c, err := s.db.GetCollection(r.Context(), cid)
+	if err != nil {
+		writeNotFound(w, "collection not found")
+		return false
+	}
+	if auth == nil || auth.User.IsAdmin || c.CreatedBy == auth.User.ID {
+		return true
+	}
+	writeForbidden(w, "only the collection owner or an administrator can modify this collection")
+	return false
+}
+
 // POST /Collections?Name=...
 func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request) {
 	auth, ok := s.requireAuth(w, r)
@@ -177,7 +192,7 @@ func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "CollectionExists", "a collection with this name already exists")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.notifyLibraryChanged()
@@ -186,11 +201,15 @@ func (s *Server) handleCreateCollection(w http.ResponseWriter, r *http.Request) 
 
 // POST /Collections/{collectionId} (rename)
 func (s *Server) handleRenameCollection(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAuth(w, r); !ok {
+	auth, ok := s.requireAuth(w, r)
+	if !ok {
 		return
 	}
 	cid, ok := s.collectionIDFromPath(w, r)
 	if !ok {
+		return
+	}
+	if !s.canManageCollection(w, r, auth, cid) {
 		return
 	}
 	name := nameFromRequest(r)
@@ -206,7 +225,7 @@ func (s *Server) handleRenameCollection(w http.ResponseWriter, r *http.Request) 
 		case errors.Is(err, store.ErrCollectionExists):
 			writeError(w, http.StatusConflict, "CollectionExists", "a collection with this name already exists")
 		default:
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 		}
 		return
 	}
@@ -216,11 +235,15 @@ func (s *Server) handleRenameCollection(w http.ResponseWriter, r *http.Request) 
 
 // POST /Collections/{collectionId}/Items?Ids=1,2
 func (s *Server) handleAddCollectionItems(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAuth(w, r); !ok {
+	auth, ok := s.requireAuth(w, r)
+	if !ok {
 		return
 	}
 	cid, ok := s.collectionIDFromPath(w, r)
 	if !ok {
+		return
+	}
+	if !s.canManageCollection(w, r, auth, cid) {
 		return
 	}
 	movieIDs := parseMovieIDs(idsFromRequest(r))
@@ -233,7 +256,7 @@ func (s *Server) handleAddCollectionItems(w http.ResponseWriter, r *http.Request
 			writeNotFound(w, "collection not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.notifyLibraryChanged()
@@ -242,11 +265,15 @@ func (s *Server) handleAddCollectionItems(w http.ResponseWriter, r *http.Request
 
 // DELETE /Collections/{collectionId}/Items?Ids=1,2
 func (s *Server) handleRemoveCollectionItems(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAuth(w, r); !ok {
+	auth, ok := s.requireAuth(w, r)
+	if !ok {
 		return
 	}
 	cid, ok := s.collectionIDFromPath(w, r)
 	if !ok {
+		return
+	}
+	if !s.canManageCollection(w, r, auth, cid) {
 		return
 	}
 	movieIDs := parseMovieIDs(idsFromRequest(r))
@@ -259,7 +286,7 @@ func (s *Server) handleRemoveCollectionItems(w http.ResponseWriter, r *http.Requ
 			writeNotFound(w, "collection not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.notifyLibraryChanged()
@@ -268,11 +295,15 @@ func (s *Server) handleRemoveCollectionItems(w http.ResponseWriter, r *http.Requ
 
 // DELETE /Collections/{collectionId}
 func (s *Server) handleDeleteCollection(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAuth(w, r); !ok {
+	auth, ok := s.requireAuth(w, r)
+	if !ok {
 		return
 	}
 	cid, ok := s.collectionIDFromPath(w, r)
 	if !ok {
+		return
+	}
+	if !s.canManageCollection(w, r, auth, cid) {
 		return
 	}
 	if err := s.db.DeleteCollection(r.Context(), cid); err != nil {
@@ -280,7 +311,7 @@ func (s *Server) handleDeleteCollection(w http.ResponseWriter, r *http.Request) 
 			writeNotFound(w, "collection not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.notifyLibraryChanged()

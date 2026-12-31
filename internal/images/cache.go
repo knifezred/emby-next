@@ -1,7 +1,8 @@
 // Package images implements the on-demand poster thumbnail cache.
 //
 // Decoding is serialized (concurrency 1) and cached renditions are bounded by
-// a disk budget with LRU eviction based on access time.
+// a disk budget with LRU eviction based on access time. Usage statistics are
+// tracked in memory so status/admin endpoints never walk the cache directory.
 package images
 
 import (
@@ -37,8 +38,9 @@ type Cache struct {
 	maxBytes int64
 	maxDim   int
 
-	mu   sync.Mutex
-	size int64
+	mu        sync.Mutex
+	size      int64
+	fileCount int64
 
 	sem     chan struct{} // decode concurrency 1
 	sweepMu sync.Mutex
@@ -70,6 +72,7 @@ func New(dir string, maxBytes int64, maxDim int) (*Cache, error) {
 			return err
 		}
 		c.size += info.Size()
+		c.fileCount++
 		return nil
 	})
 	if err != nil {
@@ -94,12 +97,24 @@ type Result struct {
 
 // Get returns a cached rendition of source at most maxW x maxH.
 func (c *Cache) Get(sourcePath, contentType, verTag string, maxW, maxH int) (Result, error) {
+	res, _, err := c.get(sourcePath, contentType, verTag, maxW, maxH, false)
+	return res, err
+}
+
+// GetOpen returns a rendition together with an open file handle. Opening the
+// file under the cache lock prevents a concurrent eviction or Clear from
+// deleting it between path lookup and open (http handlers should use this).
+func (c *Cache) GetOpen(sourcePath, contentType, verTag string, maxW, maxH int) (Result, *os.File, error) {
+	return c.get(sourcePath, contentType, verTag, maxW, maxH, true)
+}
+
+func (c *Cache) get(sourcePath, contentType, verTag string, maxW, maxH int, wantOpen bool) (Result, *os.File, error) {
 	srcInfo, err := os.Stat(sourcePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return Result{}, ErrSourceMissing
+			return Result{}, nil, ErrSourceMissing
 		}
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	if maxW <= 0 || maxW > c.maxDim*4 {
 		maxW = 0
@@ -109,7 +124,18 @@ func (c *Cache) Get(sourcePath, contentType, verTag string, maxW, maxH int) (Res
 	}
 	// No size requested: pass the original through when reasonably small.
 	if maxW == 0 && maxH == 0 && srcInfo.Size() <= 3<<20 {
-		return Result{Path: sourcePath, ContentType: contentType, FromCache: false, Source: true}, nil
+		res := Result{Path: sourcePath, ContentType: contentType, FromCache: false, Source: true}
+		if wantOpen {
+			f, err := os.Open(sourcePath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return Result{}, nil, ErrSourceMissing
+				}
+				return Result{}, nil, err
+			}
+			return res, f, nil
+		}
+		return res, nil, nil
 	}
 	if maxW == 0 && maxH == 0 {
 		maxW, maxH = c.maxDim, c.maxDim
@@ -117,11 +143,8 @@ func (c *Cache) Get(sourcePath, contentType, verTag string, maxW, maxH int) (Res
 
 	key := cacheKey(sourcePath, srcInfo.Size(), srcInfo.ModTime().UnixNano(), verTag, contentType, maxW, maxH)
 	dst := filepath.Join(c.dir, key+".jpg")
-	if st, err := os.Stat(dst); err == nil && st.Size() > 0 {
-		// LRU touch.
-		now := time.Now()
-		_ = os.Chtimes(dst, now, now)
-		return Result{Path: dst, ContentType: "image/jpeg", FromCache: true}, nil
+	if res, f, ok := c.openCached(dst, wantOpen); ok {
+		return res, f, nil
 	}
 
 	// Serialize decoding across all requests.
@@ -129,28 +152,26 @@ func (c *Cache) Get(sourcePath, contentType, verTag string, maxW, maxH int) (Res
 	defer func() { <-c.sem }()
 
 	// Re-check after acquiring the decode slot.
-	if st, err := os.Stat(dst); err == nil && st.Size() > 0 {
-		now := time.Now()
-		_ = os.Chtimes(dst, now, now)
-		return Result{Path: dst, ContentType: "image/jpeg", FromCache: true}, nil
+	if res, f, ok := c.openCached(dst, wantOpen); ok {
+		return res, f, nil
 	}
 
 	f, err := os.Open(sourcePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return Result{}, ErrSourceMissing
+			return Result{}, nil, ErrSourceMissing
 		}
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	defer f.Close()
 	src, _, err := image.Decode(f)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		return Result{}, nil, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 {
-		return Result{}, ErrUnsupported
+		return Result{}, nil, ErrUnsupported
 	}
 	tw, th := fitSize(w, h, maxW, maxH)
 	var out image.Image = src
@@ -161,28 +182,60 @@ func (c *Cache) Get(sourcePath, contentType, verTag string, maxW, maxH int) (Res
 	}
 	tmp, err := os.CreateTemp(c.dir, "tmp-*.jpg")
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	tmpName := tmp.Name()
 	encErr := jpeg.Encode(tmp, out, &jpeg.Options{Quality: 82})
 	closeErr := tmp.Close()
 	if encErr != nil {
 		os.Remove(tmpName)
-		return Result{}, encErr
+		return Result{}, nil, encErr
 	}
 	if closeErr != nil {
 		os.Remove(tmpName)
-		return Result{}, closeErr
+		return Result{}, nil, closeErr
 	}
 	if err := os.Rename(tmpName, dst); err != nil {
 		os.Remove(tmpName)
-		return Result{}, err
+		return Result{}, nil, err
+	}
+	var opened *os.File
+	if wantOpen {
+		opened, err = os.Open(dst)
+		if err != nil {
+			return Result{}, nil, err
+		}
 	}
 	if st, err := os.Stat(dst); err == nil {
-		c.accountAdd(st.Size())
+		c.mu.Lock()
+		c.size += st.Size()
+		c.fileCount++
+		c.mu.Unlock()
 		c.evictIfNeeded()
 	}
-	return Result{Path: dst, ContentType: "image/jpeg", Width: tw, Height: th}, nil
+	res := Result{Path: dst, ContentType: "image/jpeg", Width: tw, Height: th}
+	return res, opened, nil
+}
+
+// openCached returns an existing rendition (and optionally an open handle)
+// while holding the cache lock so eviction cannot remove it mid-open.
+func (c *Cache) openCached(dst string, wantOpen bool) (Result, *os.File, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st, err := os.Stat(dst)
+	if err != nil || st.Size() <= 0 {
+		return Result{}, nil, false
+	}
+	var f *os.File
+	if wantOpen {
+		f, err = os.Open(dst)
+		if err != nil {
+			return Result{}, nil, false
+		}
+	}
+	now := time.Now()
+	_ = os.Chtimes(dst, now, now)
+	return Result{Path: dst, ContentType: "image/jpeg", FromCache: true}, f, true
 }
 
 func fitSize(w, h, maxW, maxH int) (int, int) {
@@ -221,19 +274,15 @@ func cacheKey(sourcePath string, size, mtime int64, verTag, contentType string, 
 	return hex.EncodeToString(h[:])
 }
 
-func (c *Cache) accountAdd(n int64) {
-	c.mu.Lock()
-	c.size += n
-	c.mu.Unlock()
-}
-
 type cacheFile struct {
 	path  string
 	size  int64
 	mtime time.Time
 }
 
-// evictIfNeeded removes least-recently-used renditions until under budget.
+// evictIfNeeded removes least-recently-used renditions in batches until usage
+// drops below 90% of the budget, avoiding a full directory walk on every new
+// image while the cache hovers near its limit.
 func (c *Cache) evictIfNeeded() {
 	c.sweepMu.Lock()
 	defer c.sweepMu.Unlock()
@@ -258,19 +307,28 @@ func (c *Cache) evictIfNeeded() {
 		return nil
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].mtime.Before(files[j].mtime) })
-	var removed int64
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, f := range files {
-		if c.size <= c.maxBytes {
+	target := c.maxBytes - c.maxBytes/10
+	for i, f := range files {
+		if c.size <= target {
+			break
+		}
+		// Keep the newest rendition when it alone already fits the hard budget;
+		// the 90% low-water mark is only used to batch older evictions.
+		if len(files)-i == 1 && c.size <= c.maxBytes {
 			break
 		}
 		if err := os.Remove(f.path); err == nil {
 			c.size -= f.size
-			removed += f.size
+			if c.fileCount > 0 {
+				c.fileCount--
+			}
 		}
 	}
-	_ = removed
+	if c.size < 0 {
+		c.size = 0
+	}
 }
 
 // SetLimit updates the disk budget at runtime and evicts LRU renditions when
@@ -285,15 +343,10 @@ func (c *Cache) SetLimit(maxBytes int64) {
 	c.evictIfNeeded()
 }
 
-// Stats returns current cache usage for admin diagnostics.
+// Stats returns current cache usage from in-memory accounting.
 func (c *Cache) Stats() (files int, bytes int64, limit int64) {
-	_ = filepath.WalkDir(c.dir, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			files++
-		}
-		return nil
-	})
 	c.mu.Lock()
+	files = int(c.fileCount)
 	bytes = c.size
 	limit = c.maxBytes
 	c.mu.Unlock()
@@ -306,6 +359,8 @@ func (c *Cache) Clear() error {
 	defer func() { <-c.sem }()
 	c.sweepMu.Lock()
 	defer c.sweepMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
 		return err
@@ -315,8 +370,7 @@ func (c *Cache) Clear() error {
 			_ = os.Remove(filepath.Join(c.dir, e.Name()))
 		}
 	}
-	c.mu.Lock()
 	c.size = 0
-	c.mu.Unlock()
+	c.fileCount = 0
 	return nil
 }

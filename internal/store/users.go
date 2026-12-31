@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -43,14 +44,34 @@ type Session struct {
 	Revoked    bool
 }
 
+// Password policy constants. bcrypt only uses the first 72 bytes.
+const (
+	MinPasswordChars = 8
+	MaxPasswordBytes = 72
+)
+
+// ValidatePassword enforces the local password policy.
+func ValidatePassword(password string) error {
+	if utf8.RuneCountInString(password) < MinPasswordChars {
+		return errors.New("password must be at least 8 characters")
+	}
+	if len(password) > MaxPasswordBytes {
+		return errors.New("password must be at most 72 bytes")
+	}
+	if strings.TrimSpace(password) == "" {
+		return errors.New("password cannot be blank")
+	}
+	return nil
+}
+
 // CreateUser creates a local user with a bcrypt password hash.
 func (db *DB) CreateUser(ctx context.Context, name, password string, admin bool) (User, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || password == "" {
 		return User{}, errors.New("username and password are required")
 	}
-	if len(password) > 72 {
-		return User{}, errors.New("password must be at most 72 bytes")
+	if err := ValidatePassword(password); err != nil {
+		return User{}, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -107,8 +128,8 @@ func (db *DB) ListUsers(ctx context.Context) ([]User, error) {
 
 // UpdatePassword replaces a user's password and revokes existing tokens.
 func (db *DB) UpdatePassword(ctx context.Context, userID int64, password string) error {
-	if password == "" || len(password) > 72 {
-		return errors.New("invalid password")
+	if err := ValidatePassword(password); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -226,15 +247,36 @@ func (db *DB) ValidateToken(ctx context.Context, token string) (Session, User, e
 		return Session{}, User{}, ErrInvalidToken
 	}
 	// Throttled last-seen update (at most once every 5 minutes per token).
+	// The write is queued in memory and flushed in batches by the writer loop
+	// so ordinary requests never contend for the single writer.
 	if last, err := time.Parse("2006-01-02T15:04:05.000Z", s.LastSeenAt); err != nil || time.Since(last) > 5*time.Minute {
 		now := Now()
-		_ = db.Write(func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, "UPDATE tokens SET last_seen_at = ? WHERE token = ?", now, token)
-			return err
-		})
+		db.seenMu.Lock()
+		db.pendingSeen[token] = now
+		db.seenMu.Unlock()
 		s.LastSeenAt = now
 	}
 	return s, u, nil
+}
+
+// TokenActive performs a lightweight token check for long-lived WebSocket
+// writers: it avoids the user join and activity timestamp writes, only
+// verifying that the token still belongs to userID, is not revoked and has
+// not expired.
+func (db *DB) TokenActive(ctx context.Context, token string, userID int64) bool {
+	var uid int64
+	var revoked int
+	var expires string
+	if err := db.QueryRow(ctx, "SELECT user_id, revoked, expires_at FROM tokens WHERE token = ?", token).Scan(&uid, &revoked, &expires); err != nil {
+		return false
+	}
+	if uid != userID || revoked != 0 {
+		return false
+	}
+	if exp, err := time.Parse("2006-01-02T15:04:05.000Z", expires); err == nil && time.Now().UTC().After(exp) {
+		return false
+	}
+	return true
 }
 
 // RevokeToken invalidates a single token.

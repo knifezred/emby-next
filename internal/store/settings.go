@@ -72,3 +72,23 @@ func NextRunID() string {
 
 // ErrConflict is returned for duplicate names.
 var ErrConflict = errors.New("conflict")
+
+// SetSettings upserts several settings atomically in one write transaction.
+func (db *DB) SetSettings(ctx context.Context, values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	return db.WriteCtx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
+		for k, v := range values {
+			if _, err := stmt.ExecContext(ctx, k, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

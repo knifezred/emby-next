@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -54,6 +55,9 @@ type Scanner struct {
 	log *slog.Logger
 
 	running atomic.Bool
+	wg      sync.WaitGroup
+	mu      sync.Mutex
+	cancel  context.CancelFunc
 }
 
 // New creates a Scanner.
@@ -75,14 +79,41 @@ func (s *Scanner) StartScanAll(ctx context.Context, done func([]ScanResult, erro
 	if !s.running.CompareAndSwap(false, true) {
 		return false
 	}
+	runCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	s.cancel = cancel
+	s.mu.Unlock()
+	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
 		defer s.running.Store(false)
-		results, err := s.scanAll(ctx)
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			s.cancel = nil
+			s.mu.Unlock()
+		}()
+		results, err := s.scanAll(runCtx)
 		if done != nil {
 			done(results, err)
 		}
 	}()
 	return true
+}
+
+// Stop requests cancellation of the current asynchronous scan, if any.
+func (s *Scanner) Stop() {
+	s.mu.Lock()
+	cancel := s.cancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// Wait blocks until an asynchronous scan started with StartScanAll finishes.
+func (s *Scanner) Wait() {
+	s.wg.Wait()
 }
 
 // ScanAll scans every registered library in configuration order.
@@ -823,7 +854,7 @@ func applyMovie(ctx context.Context, a *batchApplier, libID int64, pm *pendingMo
 			}
 		}
 		providerJSON, _ := json.Marshal(pm.ProviderIDs)
-		if _, err := a.exec(ctx, "upd_movie", `UPDATE movies SET dir_path=?, has_nfo=?, code=?, nfo_num=?, title=?, original_title=?, sort_title=?, year=?, premiered=?, runtime_ticks=?, overview=?, rating=?, official_rating=?, studio=?, genres=?, tags=?, provider_ids=?, poster_ver=?, thumb_ver=?, fanart_ver=?, updated_at=? WHERE id=?`,
+		if _, err := a.exec(ctx, "upd_movie", `UPDATE movies SET dir_path=?, has_nfo=?, nfo_dirty=0, code=?, nfo_num=?, title=?, original_title=?, sort_title=?, year=?, premiered=?, runtime_ticks=?, overview=?, rating=?, official_rating=?, studio=?, genres=?, tags=?, provider_ids=?, poster_ver=?, thumb_ver=?, fanart_ver=?, updated_at=? WHERE id=?`,
 			pm.DirPath, boolToInt(pm.HasNFO), pm.Code, pm.NFONum, pm.Title, pm.OriginalTitle, pm.SortTitle, nullIntPtr(pm.Year), pm.Premiered, nullInt64Ptr(pm.RuntimeTicks), pm.Overview, nullFloatPtr(pm.Rating), pm.OfficialRating, pm.Studio,
 			strings.Join(pm.Genres, "\x1f"), strings.Join(pm.Tags, "\x1f"), string(providerJSON), pm.PosterVer, pm.ThumbVer, pm.FanartVer, now, movieID); err != nil {
 			return false, err

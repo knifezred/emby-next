@@ -1,7 +1,5 @@
 package emby
 
-import "net/http"
-
 // registerRoutes wires the Emby-compatible API, extensions and admin routes.
 func (s *Server) registerRoutes() {
 	m := s.mux
@@ -108,5 +106,3 @@ func (s *Server) registerRoutes() {
 	// Catch-all for unsupported client requests.
 	m.HandleFunc("/", s.handleUnmatched)
 }
-
-var _ = http.StatusOK

@@ -119,7 +119,7 @@ func movieParamsFromQuery(iq itemQuery) movieListParams {
 func (s *Server) serveMovieList(w http.ResponseWriter, r *http.Request, uid int64, params movieListParams) {
 	rows, total, err := s.listMovies(r.Context(), params)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	ids := make([]int64, len(rows))
@@ -128,7 +128,7 @@ func (s *Server) serveMovieList(w http.ResponseWriter, r *http.Request, uid int6
 	}
 	udMap, err := s.loadUserDataMap(r.Context(), uid, ids)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	iq := itemQuery{Fields: map[string]bool{}}
@@ -216,7 +216,7 @@ func (s *Server) buildViewDtos(ctx context.Context) ([]BaseItemDto, error) {
 func (s *Server) serveViews(w http.ResponseWriter, r *http.Request, uid int64, iq itemQuery) {
 	views, err := s.buildViewDtos(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	total := len(views)
@@ -246,7 +246,7 @@ func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 	}
 	views, err := s.buildViewDtos(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	_ = uid
@@ -265,7 +265,7 @@ func (s *Server) serveBoxSets(w http.ResponseWriter, r *http.Request, uid int64,
 	}
 	var total int
 	if err := s.db.QueryRow(ctx, "SELECT COUNT(*) FROM collections"+where, args...).Scan(&total); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	start, end := clampSlice(iq.StartIndex, iq.Limit, total)
@@ -275,7 +275,7 @@ func (s *Server) serveBoxSets(w http.ResponseWriter, r *http.Request, uid int64,
 	qargs := append(append([]any{}, args...), end-start, start)
 	rows, err := s.db.Query(ctx, q, qargs...)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -283,13 +283,13 @@ func (s *Server) serveBoxSets(w http.ResponseWriter, r *http.Request, uid int64,
 	for rows.Next() {
 		dto, err := scanBoxSet(rows, s.serverID)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		items = append(items, dto)
 	}
 	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, QueryResult{Items: items, TotalRecordCount: total, StartIndex: start})
@@ -378,7 +378,7 @@ func (s *Server) handleLatest(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, _, err := s.listMovies(ctx, params)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	ids := make([]int64, len(rows))
@@ -427,13 +427,13 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	var total int
 	where := ` FROM user_data ud JOIN movies m ON m.id = ud.movie_id WHERE ud.user_id = ? AND ud.played = 0 AND ud.position_ticks > 0`
 	if err := s.db.QueryRow(ctx, "SELECT COUNT(*)"+where, uid).Scan(&total); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	rows, err := s.db.Query(ctx, "SELECT "+movieColumns+", ud.played, ud.favorite, ud.play_count, ud.position_ticks, ud.last_played_at"+
 		where+" ORDER BY ud.last_played_at DESC, m.id DESC LIMIT ? OFFSET ?", uid, limit, start)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -442,7 +442,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		var rr resumeRow
 		row, err := scanMovieRow(rows, &rr.played, &rr.favorite, &rr.playCount, &rr.position, &rr.lastPlayed)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		rr.movieRow = row
@@ -450,7 +450,7 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		items = append(items, s.buildMovieDto(rr.movieRow, ud, listOptions{}))
 	}
 	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, QueryResult{Items: items, TotalRecordCount: total, StartIndex: start})
@@ -533,7 +533,7 @@ func (s *Server) serveItemDetail(w http.ResponseWriter, r *http.Request, uid int
 	if libID, ok := parseViewItemID(itemID); ok {
 		views, err := s.buildViewDtos(ctx)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		for _, v := range views {
@@ -565,13 +565,13 @@ func (s *Server) serveItemDetail(w http.ResponseWriter, r *http.Request, uid int
 		if errors.Is(err, store.ErrNotFound) {
 			writeNotFound(w, "item not found")
 		} else {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 		}
 		return
 	}
 	udMap, err := s.loadUserDataMap(ctx, uid, []int64{mid})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	dto := s.buildMovieDto(row, udMap[mid], listOptions{IncludeOverview: true, IncludePeople: true, Admin: admin})
@@ -663,7 +663,7 @@ func (s *Server) handleSearchHints(w http.ResponseWriter, r *http.Request) {
 	params := movieParamsFromQuery(iq)
 	rows, total, err := s.listMovies(r.Context(), params)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	hints := make([]map[string]any, 0, len(rows))

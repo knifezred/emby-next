@@ -51,9 +51,13 @@ func (s *Server) publicUserDto(u store.User) UserDto {
 
 // GET /Users/Public
 func (s *Server) handlePublicUsers(w http.ResponseWriter, r *http.Request) {
+	if !s.publicLimiter.allow(clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "TooManyRequests", "too many requests")
+		return
+	}
 	users, err := s.db.ListUsers(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	out := make([]UserDto, 0, len(users))
@@ -106,19 +110,40 @@ func (s *Server) handleAuthenticateByName(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "InvalidRequest", "username and password are required")
 		return
 	}
+	ipKey := clientIP(r)
+	userKey := strings.ToLower(strings.TrimSpace(username))
+	if allowed, retry := s.loginIP.allow(ipKey); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retry)))
+		writeError(w, http.StatusTooManyRequests, "TooManyRequests", "too many failed login attempts")
+		return
+	}
+	if allowed, retry := s.loginUser.allow(userKey); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retry)))
+		writeError(w, http.StatusTooManyRequests, "TooManyRequests", "too many failed login attempts")
+		return
+	}
+	select {
+	case s.bcryptSem <- struct{}{}:
+	case <-r.Context().Done():
+		return
+	}
 	user, err := s.db.Authenticate(r.Context(), username, password)
+	<-s.bcryptSem
 	if err != nil {
 		if errors.Is(err, store.ErrInvalidCredentials) {
+			s.loginIP.fail(ipKey)
+			s.loginUser.fail(userKey)
 			writeError(w, http.StatusUnauthorized, "InvalidCredentials", "Invalid username or password")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
+	s.loginUser.reset(userKey)
 	meta := clientMetaFromRequest(r)
 	sess, err := s.db.CreateSession(r.Context(), user.ID, meta.DeviceID, meta.Device, meta.Client, meta.Version, s.cfg.TokenTTL())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	ud := s.userDto(user)
@@ -176,12 +201,8 @@ func parseLoginPayload(r *http.Request) (username, password string, ok bool) {
 			}
 		}
 	}
-	if username == "" {
-		username = strings.TrimSpace(r.URL.Query().Get("Username"))
-	}
-	if password == "" && username != "" {
-		password = r.URL.Query().Get("Pw")
-	}
+	// Credentials in the URL query are intentionally not accepted: query
+	// strings leak into browser history, proxy logs and referrers.
 	if username == "" {
 		return "", "", false
 	}
@@ -200,7 +221,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			writeUnauthorized(w, "token already revoked")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.hub.disconnect(auth.User.ID, auth.Token)

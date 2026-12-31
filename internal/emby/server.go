@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,6 +35,17 @@ type Server struct {
 	hub        *wsHub
 	web        http.Handler
 	serverName atomic.Value // string runtime override for ServerName
+
+	missCh        chan compatMiss
+	loginIP       *failureLimiter
+	loginUser     *failureLimiter
+	publicLimiter *windowLimiter
+	bcryptSem     chan struct{}
+
+	facetMu    sync.Mutex
+	facetCache *facetSnapshot
+	dupMu      sync.Mutex
+	dupCache   map[int]dupCacheEntry
 }
 
 // New creates a Server with all routes registered.
@@ -46,20 +58,27 @@ func New(cfg config.Config, db *store.DB, sc *scanner.Scanner, img *images.Cache
 		return nil, err
 	}
 	s := &Server{
-		cfg:      cfg,
-		db:       db,
-		sc:       sc,
-		img:      img,
-		log:      log,
-		serverID: serverID,
-		started:  time.Now(),
-		mux:      http.NewServeMux(),
-		hub:      newWSHub(log),
+		cfg:           cfg,
+		db:            db,
+		sc:            sc,
+		img:           img,
+		log:           log,
+		serverID:      serverID,
+		started:       time.Now(),
+		mux:           http.NewServeMux(),
+		hub:           newWSHub(log),
+		missCh:        make(chan compatMiss, 256),
+		loginIP:       newFailureLimiter(30, 5*time.Minute, 5*time.Minute),
+		loginUser:     newFailureLimiter(10, 5*time.Minute, 5*time.Minute),
+		publicLimiter: newWindowLimiter(120, time.Minute),
+		bcryptSem:     make(chan struct{}, 4),
+		dupCache:      map[int]dupCacheEntry{},
 	}
 	s.serverName.Store(cfg.ServerName)
 	s.applyStoredRuntimeSettings(context.Background())
 	s.web = http.NotFoundHandler()
 	s.registerRoutes()
+	go s.compatWorker()
 	return s, nil
 }
 
@@ -77,6 +96,7 @@ func (s *Server) ServerID() string { return s.serverID }
 // WebSocket endpoint and the embedded Web UI.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
 		start := time.Now()
 		path := r.URL.Path
 
@@ -236,16 +256,37 @@ func pathTemplate(path string) string {
 
 type ctxKey struct{}
 
+const (
+	compatMissQueueSize = 256
+	compatMissMaxRows   = 2000
+)
+
+type compatMiss struct {
+	method     string
+	template   string
+	queryKeys  string
+	client     string
+	appVersion string
+	status     int
+}
+
+// recordMiss queues compatibility diagnostics for authenticated clients only.
+// Recording every unauthenticated 404 would let random probes amplify into
+// unbounded database writes, so unknown requests from anonymous clients are
+// intentionally ignored. The queue is bounded and drops excess entries.
 func (s *Server) recordMiss(r *http.Request, status int, template string) {
+	auth, ok := s.currentAuth(r)
+	if !ok || auth == nil {
+		return
+	}
 	if template == "" {
 		template = pathTemplate(r.URL.Path)
 	}
-	auth, _ := s.currentAuth(r)
 	client, appVer := s.clientInfo(r)
-	if auth != nil && auth.Client != "" {
+	if auth.Client != "" {
 		client = auth.Client
 	}
-	if auth != nil && auth.AppVersion != "" {
+	if auth.AppVersion != "" {
 		appVer = auth.AppVersion
 	}
 	keys := make([]string, 0, len(r.URL.Query()))
@@ -255,13 +296,62 @@ func (s *Server) recordMiss(r *http.Request, status int, template string) {
 	sort.Strings(keys)
 	qkeys := strings.Join(keys, ",")
 	s.log.Warn("unsupported client request", "method", r.Method, "path", r.URL.Path, "template", template, "status", status, "client", client, "version", appVer)
-	go func() {
-		_ = s.db.Write(func(ctx context.Context, tx *sql.Tx) error {
+	select {
+	case s.missCh <- compatMiss{
+		method:     r.Method,
+		template:   template,
+		queryKeys:  qkeys,
+		client:     client,
+		appVersion: appVer,
+		status:     status,
+	}:
+	default:
+		s.log.Debug("compat miss queue full, dropping record", "template", template)
+	}
+}
+
+func (s *Server) compatWorker() {
+	inserts := 0
+	for m := range s.missCh {
+		err := s.db.Write(func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `INSERT INTO compat_misses(created_at, method, path_template, query_keys, client, app_version, status) VALUES(?,?,?,?,?,?,?)`,
-				store.Now(), r.Method, template, qkeys, client, appVer, status)
+				store.Now(), m.method, m.template, m.queryKeys, m.client, m.appVersion, m.status)
 			return err
 		})
-	}()
+		if err != nil {
+			s.log.Debug("compat miss insert failed", "error", err)
+			continue
+		}
+		inserts++
+		if inserts%100 == 0 {
+			_ = s.db.Write(func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `DELETE FROM compat_misses WHERE id < (SELECT COALESCE(MAX(id), 0) FROM compat_misses) - ?`, compatMissMaxRows)
+				return err
+			})
+		}
+	}
+}
+
+// setSecurityHeaders applies conservative browser hardening headers to every
+// response (API, images and embedded web UI).
+func setSecurityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+}
+
+// writeInternalError logs the underlying error and returns a generic message
+// so SQL statements, filesystem paths and driver details never reach clients.
+func (s *Server) writeInternalError(w http.ResponseWriter, r *http.Request, err error) {
+	if r != nil {
+		s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+	} else {
+		s.log.Error("request failed", "error", err)
+	}
+	writeError(w, http.StatusInternalServerError, "InternalError", "internal server error")
 }
 
 // ---- client metadata from headers ----

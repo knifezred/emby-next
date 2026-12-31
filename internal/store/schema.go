@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS movies (
 	dir_path TEXT NOT NULL,
 	dir_key TEXT NOT NULL,
 	has_nfo INTEGER NOT NULL DEFAULT 0,
+	nfo_dirty INTEGER NOT NULL DEFAULT 0,
 	code TEXT NOT NULL DEFAULT '',
 	nfo_num TEXT NOT NULL DEFAULT '',
 	title TEXT NOT NULL DEFAULT '',
@@ -62,6 +63,8 @@ CREATE INDEX IF NOT EXISTS idx_movies_year_sort ON movies(COALESCE(year, 0), id)
 CREATE INDEX IF NOT EXISTS idx_movies_rating_sort ON movies(COALESCE(rating, 0), id);
 CREATE INDEX IF NOT EXISTS idx_movies_runtime_sort ON movies(COALESCE(runtime_ticks, 0), id);
 CREATE INDEX IF NOT EXISTS idx_movies_premiered_sort ON movies(premiered, id);
+CREATE INDEX IF NOT EXISTS idx_movies_missing_nfo ON movies(id) WHERE has_nfo = 0;
+CREATE INDEX IF NOT EXISTS idx_movies_missing_poster ON movies(id) WHERE poster_ver = '';
 
 CREATE TABLE IF NOT EXISTS persons (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,6 +108,7 @@ CREATE TABLE IF NOT EXISTS resources (
 CREATE INDEX IF NOT EXISTS idx_resources_movie ON resources(movie_id);
 CREATE INDEX IF NOT EXISTS idx_resources_version ON resources(version_id, sort_order, id);
 CREATE INDEX IF NOT EXISTS idx_resources_status ON resources(status);
+CREATE INDEX IF NOT EXISTS idx_resources_segmented ON resources(segmented, status);
 
 CREATE TABLE IF NOT EXISTS media_files (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -242,6 +246,38 @@ func (db *DB) migrate() error {
 				return fmt.Errorf("migrate file resource keys: %w", err)
 			}
 		}
+		if version >= 1 {
+			// v3 adds movies.nfo_dirty so metadata edits can be flagged as
+			// stale relative to the on-disk movie.nfo.
+			hasDirty := false
+			infoRows, err := tx.Query("PRAGMA table_info(movies)")
+			if err != nil {
+				return fmt.Errorf("inspect movies columns: %w", err)
+			}
+			for infoRows.Next() {
+				var cid int
+				var name, typ string
+				var notnull, pk int
+				var dflt any
+				if err := infoRows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+					infoRows.Close()
+					return err
+				}
+				if name == "nfo_dirty" {
+					hasDirty = true
+				}
+			}
+			if err := infoRows.Err(); err != nil {
+				infoRows.Close()
+				return err
+			}
+			infoRows.Close()
+			if !hasDirty {
+				if _, err := tx.Exec("ALTER TABLE movies ADD COLUMN nfo_dirty INTEGER NOT NULL DEFAULT 0"); err != nil {
+					return fmt.Errorf("add movies.nfo_dirty: %w", err)
+				}
+			}
+		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 			return fmt.Errorf("set user_version: %w", err)
 		}
@@ -264,7 +300,7 @@ func (db *DB) migrate() error {
 
 // ExecWrite is a helper for tests and one-off maintenance statements.
 func (db *DB) ExecWrite(ctx context.Context, q string, args ...any) error {
-	return db.Write(func(_ context.Context, tx *sql.Tx) error {
+	return db.WriteCtx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, q, args...)
 		return err
 	})

@@ -167,7 +167,7 @@ func newTestEnv(t *testing.T, extraMovies int) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := db.CreateUser(ctx, "bob", "bobpass", false)
+	bob, err := db.CreateUser(ctx, "bob", "bobpass123", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func newTestEnv(t *testing.T, extraMovies int) *testEnv {
 	// Discover IDs via authenticated API.
 	env.adminToken = env.login("admin", "adminpass")
 	env.aliceToken = env.login("alice", "alicepass")
-	env.bobToken = env.login("bob", "bobpass")
+	env.bobToken = env.login("bob", "bobpass123")
 	env.movieCount = 2 + extraMovies
 
 	views := env.getJSON("/Users/"+itoa(admin.ID)+"/Views", env.adminToken, nil)

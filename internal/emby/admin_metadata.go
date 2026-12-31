@@ -51,6 +51,7 @@ type adminMetadata struct {
 	DirPath        string              `json:"dirPath"`
 	NFOPath        string              `json:"nfoPath"`
 	HasNFO         bool                `json:"hasNfo"`
+	NFODirty       bool                `json:"nfoDirty"`
 	CreatedAt      string              `json:"createdAt"`
 	UpdatedAt      string              `json:"updatedAt"`
 }
@@ -93,10 +94,11 @@ func (s *Server) loadAdminMetadata(ctx context.Context, id int64) (adminMetadata
 		r := row.Rating.Float64
 		md.Rating = &r
 	}
-	_ = s.db.QueryRow(ctx, "SELECT name FROM libraries WHERE id = ?", row.LibraryID).Scan(&md.LibraryName)
-	var hasNFO int
-	_ = s.db.QueryRow(ctx, "SELECT has_nfo FROM movies WHERE id = ?", id).Scan(&hasNFO)
+	var hasNFO, dirty int
+	_ = s.db.QueryRow(ctx, `SELECT COALESCE(l.name, ''), m.has_nfo, m.nfo_dirty
+		FROM movies m LEFT JOIN libraries l ON l.id = m.library_id WHERE m.id = ?`, id).Scan(&md.LibraryName, &hasNFO, &dirty)
 	md.HasNFO = hasNFO != 0
+	md.NFODirty = dirty != 0
 	if row.ProviderIDs != "" && row.ProviderIDs != "{}" {
 		_ = json.Unmarshal([]byte(row.ProviderIDs), &md.ProviderIDs)
 	}
@@ -147,7 +149,7 @@ func (s *Server) handleAdminMetadataGet(w http.ResponseWriter, r *http.Request) 
 			writeNotFound(w, "movie not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, md)
@@ -401,7 +403,7 @@ func (s *Server) handleItemMetadataPatch(w http.ResponseWriter, r *http.Request)
 		}
 		now := store.Now()
 		if _, err := tx.ExecContext(ctx, `UPDATE movies SET title=?, original_title=?, sort_title=?, overview=?, year=?, premiered=?,
-			runtime_ticks=?, rating=?, official_rating=?, studio=?, genres=?, tags=?, updated_at=? WHERE id=?`,
+			runtime_ticks=?, rating=?, official_rating=?, studio=?, genres=?, tags=?, nfo_dirty=1, updated_at=? WHERE id=?`,
 			title, originalTitle, sortTitle, overview, nullableInt64(year), premiered,
 			nullableInt64(runtimeTicks), nullableFloat64(rating), officialRating, studio, genres, tags, now, id); err != nil {
 			return err
@@ -470,14 +472,15 @@ func (s *Server) handleItemMetadataPatch(w http.ResponseWriter, r *http.Request)
 			writeNotFound(w, "movie not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	md, err := s.loadAdminMetadata(ctx, id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
+	s.invalidateDataCaches()
 	writeJSON(w, http.StatusOK, md)
 }
 
@@ -561,7 +564,7 @@ func (s *Server) handleAdminWriteNFO(w http.ResponseWriter, r *http.Request) {
 			writeNotFound(w, "movie not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	path, err := scanner.WriteNFOFile(md.DirPath, metadataToNFO(md))
@@ -569,8 +572,9 @@ func (s *Server) handleAdminWriteNFO(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "WriteFailed", err.Error())
 		return
 	}
-	if err := s.db.ExecWrite(ctx, "UPDATE movies SET has_nfo = 1 WHERE id = ? AND has_nfo = 0", md.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+	s.invalidateDataCaches()
+	if err := s.db.ExecWrite(ctx, "UPDATE movies SET has_nfo = 1, nfo_dirty = 0 WHERE id = ?", md.ID); err != nil {
+		s.writeInternalError(w, r, err)
 		return
 	}
 	rescan := true
@@ -583,6 +587,7 @@ func (s *Server) handleAdminWriteNFO(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				s.log.Error("post-NFO write scan failed", "error", err)
 			}
+			s.invalidateDataCaches()
 		})
 	}
 	var size int64
@@ -616,7 +621,7 @@ func (s *Server) handleAdminPeopleList(w http.ResponseWriter, r *http.Request) {
 	items, total, err := s.queryPeople(r.Context(), strings.TrimSpace(q.Get("Q")), strings.TrimSpace(q.Get("Kind")),
 		q.Get("SortBy"), q.Get("SortOrder"), start, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, adminPeopleList{Items: items, TotalRecordCount: total, StartIndex: start})
@@ -669,8 +674,8 @@ func (s *Server) handleAdminPersonAction(w http.ResponseWriter, r *http.Request)
 	merged := false
 	errConflict := errors.New("person name already exists")
 	err := s.db.WriteCtx(r.Context(), func(ctx context.Context, tx *sql.Tx) error {
-		var sourceName string
-		if err := tx.QueryRowContext(ctx, "SELECT name FROM persons WHERE id = ?", id).Scan(&sourceName); err != nil {
+		var sourceID int64
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM persons WHERE id = ?", id).Scan(&sourceID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return store.ErrNotFound
 			}
@@ -726,10 +731,11 @@ func (s *Server) handleAdminPersonAction(w http.ResponseWriter, r *http.Request)
 		case errors.Is(err, errConflict):
 			writeError(w, http.StatusConflict, "PersonExists", err.Error())
 		default:
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 		}
 		return
 	}
+	s.invalidateDataCaches()
 	result := map[string]any{"id": targetID, "merged": merged}
 	if merged {
 		result["mergedFromId"] = id
@@ -817,7 +823,7 @@ func (s *Server) handleAdminFacetsRename(w http.ResponseWriter, r *http.Request)
 	}
 	updated, err := s.rewriteFacetValues(r.Context(), column, from, to, false)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"kind": label, "from": from, "to": to, "moviesUpdated": updated})
@@ -847,7 +853,7 @@ func (s *Server) handleAdminFacetsDelete(w http.ResponseWriter, r *http.Request)
 	}
 	updated, err := s.rewriteFacetValues(r.Context(), column, name, "", true)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"kind": label, "name": name, "moviesUpdated": updated})
@@ -898,5 +904,8 @@ func (s *Server) rewriteFacetValues(ctx context.Context, column, from, to string
 		}
 		return nil
 	})
+	if err == nil {
+		s.invalidateDataCaches()
+	}
 	return updated, err
 }

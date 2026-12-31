@@ -90,7 +90,7 @@ func (s *Server) handleItemResources(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN media_files f ON f.resource_id = r.id
 		WHERE v.movie_id = ? ORDER BY v.sort_order, v.id, r.sort_order, r.id, f.sort_order, f.id`, mid)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -106,7 +106,7 @@ func (s *Server) handleItemResources(w http.ResponseWriter, r *http.Request) {
 		var seg sql.NullInt64
 		var size sql.NullInt64
 		if err := rows.Scan(&vid, &vname, &rid, &label, &segmented, &status, &reason, &fid, &fname, &fpath, &seg, &size); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		if curVersion == nil || curVersion.ID != vid {
@@ -144,7 +144,7 @@ func (s *Server) handleItemResources(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -162,7 +162,7 @@ func (s *Server) handleMovieCollections(w http.ResponseWriter, r *http.Request) 
 	}
 	rows, err := s.db.Query(r.Context(), "SELECT collection_id FROM collection_items WHERE movie_id = ? ORDER BY collection_id", mid)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -229,12 +229,15 @@ func (s *Server) handleAdminStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	stats, err := s.db.GlobalStats(ctx)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	libs, _ := s.listAdminLibraries(ctx)
 	runs, _ := s.db.ListScanRuns(ctx, 15)
-	cacheFiles, cacheBytes, cacheLimit := s.img.Stats()
+	cacheFiles, cacheBytes, cacheLimit := 0, int64(0), s.cfg.ImageCacheBytes
+	if s.img != nil {
+		cacheFiles, cacheBytes, cacheLimit = s.img.Stats()
+	}
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	var misses int
@@ -305,7 +308,7 @@ func (s *Server) handleAdminLibraries(w http.ResponseWriter, r *http.Request) {
 	}
 	libs, err := s.listAdminLibraries(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, libs)
@@ -344,7 +347,7 @@ func (s *Server) handleAdminScanRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	runs, err := s.db.ListScanRuns(r.Context(), 50)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, nonNilRuns(runs))
@@ -358,7 +361,7 @@ func (s *Server) handleAdminCompatMisses(w http.ResponseWriter, r *http.Request)
 	rows, err := s.db.Query(r.Context(), `SELECT id, created_at, method, path_template, query_keys, client, app_version, status
 		FROM compat_misses ORDER BY id DESC LIMIT 100`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -387,7 +390,7 @@ func (s *Server) handleAdminAnomalies(w http.ResponseWriter, r *http.Request) {
 		FROM resources r JOIN movies m ON m.id = r.movie_id JOIN versions v ON v.id = r.version_id
 		WHERE r.status <> 'ok' ORDER BY m.id LIMIT 300`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -415,7 +418,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		users, err := s.db.ListUsers(r.Context())
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		out := make([]adminUser, 0, len(users))
@@ -505,7 +508,7 @@ func (s *Server) handleAdminUserAction(w http.ResponseWriter, r *http.Request) {
 			writeNotFound(w, "user not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.hub.disconnect(uid, "")
@@ -518,7 +521,7 @@ func (s *Server) handleAdminCacheClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.img.Clear(); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeEmpty(w, http.StatusNoContent)

@@ -125,6 +125,9 @@ func (s *Server) buildMovieDto(r movieRow, ud *UserItemDataDto, opts listOptions
 			// Emby capitalizes provider keys in ProviderIds (Tmdb, Imdb...).
 			out := map[string]string{}
 			for k, v := range m {
+				if k == "" {
+					continue
+				}
 				out[strings.ToUpper(k[:1])+strings.ToLower(k[1:])] = v
 			}
 			dto.ProviderIds = out

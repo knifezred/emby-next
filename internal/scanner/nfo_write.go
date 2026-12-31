@@ -201,6 +201,16 @@ func WriteNFOFile(dir string, n NFO) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Keep the previous NFO as <name>.bak before replacing: the writer only
+	// serializes indexed fields and would otherwise permanently drop any
+	// extra metadata maintained by other tools.
+	if existing, readErr := os.ReadFile(target); readErr == nil {
+		if err := os.WriteFile(target+".bak", existing, 0o644); err != nil {
+			return "", fmt.Errorf("backup existing NFO: %w", err)
+		}
+	} else if !os.IsNotExist(readErr) {
+		return "", fmt.Errorf("read existing NFO: %w", readErr)
+	}
 	tmp, err := os.CreateTemp(dir, ".movie.nfo-*.tmp")
 	if err != nil {
 		return "", fmt.Errorf("create temp NFO: %w", err)

@@ -179,7 +179,7 @@ func (c Config) ApplyMemoryLimit() {
 // PrepareDirs creates data, cache and log directories.
 func (c Config) PrepareDirs() error {
 	for _, d := range []string{c.DataDir, c.CacheDir, filepath.Join(c.CacheDir, "images"), c.LogDir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("create dir %s: %w", d, err)
 		}
 	}

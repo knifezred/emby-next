@@ -113,8 +113,15 @@ func TestWriteNFOFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "Movie.NFO" {
-		t.Errorf("unexpected leftovers in media dir: %v", entries)
+	names := map[string]bool{}
+	for _, e := range entries {
+		names[e.Name()] = true
+	}
+	if len(entries) != 2 || !names["Movie.NFO"] || !names["Movie.NFO.bak"] {
+		t.Errorf("expected rewritten NFO plus backup, got %v", entries)
+	}
+	if backup, err := os.ReadFile(filepath.Join(dir, "Movie.NFO.bak")); err != nil || string(backup) != "old" {
+		t.Errorf("backup = %q, err=%v", backup, err)
 	}
 
 	// Default name when no NFO exists.
@@ -125,6 +132,9 @@ func TestWriteNFOFile(t *testing.T) {
 	}
 	if filepath.Base(path2) != "movie.nfo" {
 		t.Errorf("default path = %q", path2)
+	}
+	if _, err := os.Stat(path2 + ".bak"); !os.IsNotExist(err) {
+		t.Errorf("backup must not be created when no NFO existed: %v", err)
 	}
 
 	// Missing directory fails without creating files.

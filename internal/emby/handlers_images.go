@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -85,13 +84,13 @@ func (s *Server) handleItemImage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	etag := fmt.Sprintf(`"%s-%d-%d"`, verTag, maxW, maxH)
-	if inm := r.Header.Get("If-None-Match"); inm != "" && strings.Contains(inm, strings.Trim(etag, `"`)) {
+	if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatches(inm, etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	res, err := s.img.Get(src, scanner.ContentTypeForImage(src), verTag, maxW, maxH)
+	res, f, err := s.img.GetOpen(src, scanner.ContentTypeForImage(src), verTag, maxW, maxH)
 	if err != nil {
 		if errors.Is(err, images.ErrSourceMissing) {
 			writeError(w, http.StatusNotFound, "ImageNotFound", "image file is missing")
@@ -105,17 +104,16 @@ func (s *Server) handleItemImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "ImageError", "failed to render image")
 		return
 	}
-	st, err := os.Stat(res.Path)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "ImageNotFound", "image file is missing")
-		return
-	}
-	f, err := os.Open(res.Path)
-	if err != nil {
+	if f == nil {
 		writeError(w, http.StatusNotFound, "ImageNotFound", "image file is missing")
 		return
 	}
 	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusNotFound, "ImageNotFound", "image file is missing")
+		return
+	}
 	w.Header().Set("Content-Type", res.ContentType)
 	w.Header().Set("ETag", etag)
 	if res.FromCache {
@@ -124,6 +122,21 @@ func (s *Server) handleItemImage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 	}
 	http.ServeContent(w, r, filepathBase(res.Path), st.ModTime().Truncate(time.Second), f)
+}
+
+// etagMatches performs an exact If-None-Match comparison (weak prefix ignored).
+func etagMatches(inm, etag string) bool {
+	for _, part := range strings.Split(inm, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" {
+			return true
+		}
+		p = strings.TrimPrefix(p, "W/")
+		if p == etag {
+			return true
+		}
+	}
+	return false
 }
 
 func queryInt(r *http.Request, key string) int {

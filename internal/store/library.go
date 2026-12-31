@@ -122,40 +122,22 @@ type Stats struct {
 	MissingPoster      int64 `json:"missingPoster"`
 }
 
-// GlobalStats computes index totals (movies/versions/resources/files/segments).
+// GlobalStats computes index totals (movies/versions/resources/files/segments)
+// in a single round-trip; the inner counts can use the partial/covering indexes.
 func (db *DB) GlobalStats(ctx context.Context) (Stats, error) {
 	var s Stats
-	q := func(query string) (int64, error) {
-		var n int64
-		err := db.QueryRow(ctx, query).Scan(&n)
-		return n, err
-	}
-	var err error
-	if s.Movies, err = q("SELECT COUNT(*) FROM movies"); err != nil {
-		return s, err
-	}
-	if s.Versions, err = q("SELECT COUNT(*) FROM versions"); err != nil {
-		return s, err
-	}
-	if s.Resources, err = q("SELECT COUNT(*) FROM resources"); err != nil {
-		return s, err
-	}
-	if s.Files, err = q("SELECT COUNT(*) FROM media_files"); err != nil {
-		return s, err
-	}
-	if s.SegmentedResources, err = q("SELECT COUNT(*) FROM resources WHERE segmented = 1"); err != nil {
-		return s, err
-	}
-	if s.SegmentedAnomalies, err = q("SELECT COUNT(*) FROM resources WHERE segmented = 1 AND status <> 'ok'"); err != nil {
-		return s, err
-	}
-	if s.MissingNFO, err = q("SELECT COUNT(*) FROM movies WHERE has_nfo = 0"); err != nil {
-		return s, err
-	}
-	if s.MissingPoster, err = q("SELECT COUNT(*) FROM movies WHERE poster_ver = ''"); err != nil {
-		return s, err
-	}
-	return s, nil
+	err := db.QueryRow(ctx, `SELECT
+		(SELECT COUNT(*) FROM movies),
+		(SELECT COUNT(*) FROM versions),
+		(SELECT COUNT(*) FROM resources),
+		(SELECT COUNT(*) FROM media_files),
+		(SELECT COUNT(*) FROM resources WHERE segmented = 1),
+		(SELECT COUNT(*) FROM resources WHERE segmented = 1 AND status <> 'ok'),
+		(SELECT COUNT(*) FROM movies WHERE has_nfo = 0),
+		(SELECT COUNT(*) FROM movies WHERE poster_ver = '')`).Scan(
+		&s.Movies, &s.Versions, &s.Resources, &s.Files,
+		&s.SegmentedResources, &s.SegmentedAnomalies, &s.MissingNFO, &s.MissingPoster)
+	return s, err
 }
 
 // ScanRun is one scan execution record.

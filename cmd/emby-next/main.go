@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -72,7 +71,7 @@ func newLogger(cfg config.Config) (*slog.Logger, func(), error) {
 	case "error":
 		level = slog.LevelError
 	}
-	f, err := os.OpenFile(cfg.LogDir+"/emby-next.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(cfg.LogDir+"/emby-next.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -149,22 +148,19 @@ func runServe(args []string) int {
 		Addr:              cfg.Addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-stop
-		log.Info("shutting down")
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(ctx)
-	}()
 
 	log.Info("emby-next listening", "addr", cfg.Addr, "version", version, "serverId", srv.ServerID(), "data", cfg.DataDir, "libraries", len(cfg.Libraries))
+	scanCtx, cancelScan := context.WithCancel(context.Background())
+	defer cancelScan()
 	if scanOnStart {
-		sc.StartScanAll(context.Background(), func(results []scanner.ScanResult, err error) {
+		sc.StartScanAll(scanCtx, func(results []scanner.ScanResult, err error) {
 			if err != nil {
 				log.Error("startup scan failed", "error", err)
 			}
@@ -175,11 +171,32 @@ func runServe(args []string) int {
 			}
 		})
 	}
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Error("http server failed", "error", err)
-		return 1
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- httpSrv.ListenAndServe() }()
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("http server failed", "error", err)
+			return 1
+		}
+		return 0
+	case <-stop:
+		log.Info("shutting down")
+		cancelScan()
+		sc.Stop()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutdownCtx)
+		// Wait for active requests to finish and any scan goroutine to exit
+		// before deferred db.Close() runs.
+		sc.Wait()
+		if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("http server failed", "error", err)
+			return 1
+		}
+		log.Info("shutdown complete")
+		return 0
 	}
-	return 0
 }
 
 func runScanCommand(args []string) int {
@@ -229,7 +246,6 @@ func runUserCommand(args []string) int {
 	}
 	action := args[0]
 	// Split config flags (data dir, etc.) from action flags.
-	fs := flag.NewFlagSet("user "+action, flag.ContinueOnError)
 	var cfgArgs []string
 	var name, password string
 	var admin bool
@@ -259,7 +275,6 @@ func runUserCommand(args []string) int {
 			cfgArgs = append(cfgArgs, a)
 		}
 	}
-	_ = fs
 	cfg, log, closeLog, err := setup(cfgArgs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "config error:", err)

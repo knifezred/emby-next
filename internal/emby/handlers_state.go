@@ -34,7 +34,7 @@ func (s *Server) movieIDFromPath(w http.ResponseWriter, r *http.Request) (int64,
 		if errors.Is(err, store.ErrNotFound) {
 			writeNotFound(w, "item not found")
 		} else {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 		}
 		return 0, false
 	}
@@ -52,7 +52,7 @@ func (s *Server) serveSetPlayed(w http.ResponseWriter, r *http.Request, uid int6
 			writeNotFound(w, "item not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.notifyUserDataChanged(uid, mid, ud)
@@ -88,7 +88,7 @@ func (s *Server) serveSetFavorite(w http.ResponseWriter, r *http.Request, uid in
 			writeNotFound(w, "item not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.notifyUserDataChanged(uid, mid, ud)
@@ -134,19 +134,19 @@ func (s *Server) handleUpdateUserData(w http.ResponseWriter, r *http.Request) {
 	}
 	if payload.Played != nil {
 		if _, err := s.db.SetPlayed(r.Context(), uid, mid, *payload.Played); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 	}
 	if payload.Favorite != nil {
 		if _, err := s.db.SetFavorite(r.Context(), uid, mid, *payload.Favorite); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 	}
 	ud, err := s.db.GetUserData(r.Context(), uid, mid)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	s.notifyUserDataChanged(uid, mid, ud)

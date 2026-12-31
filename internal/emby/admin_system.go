@@ -112,7 +112,7 @@ func (s *Server) handleAdminSettingsGet(w http.ResponseWriter, r *http.Request) 
 	}
 	resp, err := s.buildSettingsResponse(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -155,35 +155,33 @@ func (s *Server) handleAdminSettingsPut(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	updates := map[string]string{}
 	if payload.ServerName != nil {
-		if err := s.db.SetSetting(ctx, settingServerName, newName); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
-			return
-		}
-		s.serverName.Store(newName)
+		updates[settingServerName] = newName
 	}
 	if payload.ImageCacheLimitMB != nil {
-		if err := s.db.SetSetting(ctx, settingImageCacheLimitMB, strconv.FormatInt(*payload.ImageCacheLimitMB, 10)); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
-			return
-		}
-		if s.img != nil {
-			s.img.SetLimit(*payload.ImageCacheLimitMB << 20)
-		}
+		updates[settingImageCacheLimitMB] = strconv.FormatInt(*payload.ImageCacheLimitMB, 10)
 	}
 	if payload.ScanOnStart != nil {
 		val := "0"
 		if *payload.ScanOnStart {
 			val = "1"
 		}
-		if err := s.db.SetSetting(ctx, settingScanOnStart, val); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
-			return
-		}
+		updates[settingScanOnStart] = val
+	}
+	if err := s.db.SetSettings(ctx, updates); err != nil {
+		s.writeInternalError(w, r, err)
+		return
+	}
+	if payload.ServerName != nil {
+		s.serverName.Store(newName)
+	}
+	if payload.ImageCacheLimitMB != nil && s.img != nil {
+		s.img.SetLimit(*payload.ImageCacheLimitMB << 20)
 	}
 	resp, err := s.buildSettingsResponse(ctx)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -301,14 +299,14 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 		(SELECT COALESCE(SUM(f.size_bytes), 0) FROM media_files f JOIN resources r ON r.id = f.resource_id JOIN movies m ON m.id = r.movie_id WHERE m.library_id = l.id)
 		FROM libraries l ORDER BY l.id`)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var lib storageLibrary
 		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Path, &lib.Type, &lib.Movies, &lib.Versions, &lib.Resources, &lib.Files, &lib.IndexedFileBytes); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		if info, err := os.Stat(lib.Path); err == nil && info.IsDir() {
@@ -330,7 +328,7 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 		resp.Totals.IndexedFileBytes += lib.IndexedFileBytes
 	}
 	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -394,13 +392,13 @@ func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	resp.SizeBytes = info.Size()
@@ -411,13 +409,13 @@ func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	if offset > 0 {
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxLogReadBytes))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	resp.ScannedBytes = int64(len(data))

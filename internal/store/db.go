@@ -27,9 +27,13 @@ type DB struct {
 	wg     sync.WaitGroup
 	closed bool
 	mu     sync.Mutex
+
+	seenMu      sync.Mutex
+	pendingSeen map[string]string
 }
 
 type writeReq struct {
+	ctx  context.Context
 	fn   func(context.Context, *sql.Tx) error
 	done chan error
 }
@@ -79,7 +83,7 @@ func OpenWithOptions(path string, opts Options) (*DB, error) {
 		return nil, fmt.Errorf("ping db: %w", err)
 	}
 
-	db := &DB{writeDB: writeDB, readDB: readDB}
+	db := &DB{writeDB: writeDB, readDB: readDB, pendingSeen: map[string]string{}}
 	if err := db.migrate(); err != nil {
 		writeDB.Close()
 		readDB.Close()
@@ -93,18 +97,85 @@ func OpenWithOptions(path string, opts Options) (*DB, error) {
 
 func (db *DB) writerLoop() {
 	defer db.wg.Done()
-	for req := range db.wch {
-		ctx := context.Background()
-		tx, err := db.writeDB.BeginTx(ctx, nil)
-		if err == nil {
-			err = req.fn(ctx, tx)
-			if err == nil {
-				err = tx.Commit()
-			} else {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case req, ok := <-db.wch:
+			if !ok {
+				db.flushLastSeen()
+				return
+			}
+			req.done <- db.executeWrite(req)
+		case <-ticker.C:
+			db.flushLastSeen()
+		}
+	}
+}
+
+// executeWrite runs one write transaction. A panic in a callback is converted
+// into an error so the single writer goroutine never dies and blocks all
+// future writes.
+func (db *DB) executeWrite(req writeReq) (err error) {
+	var tx *sql.Tx
+	defer func() {
+		if r := recover(); r != nil {
+			// Roll back the open transaction so the single connection is not
+			// leaked; otherwise every later write would block forever.
+			if tx != nil {
 				_ = tx.Rollback()
 			}
+			err = fmt.Errorf("write panic: %v", r)
 		}
-		req.done <- err
+	}()
+	ctx := req.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err = db.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err = req.fn(ctx, tx); err == nil {
+		err = tx.Commit()
+	} else {
+		_ = tx.Rollback()
+	}
+	return err
+}
+
+// flushLastSeen persists throttled session activity timestamps in one batch.
+// It runs on the writer goroutine only, so no additional write transactions
+// compete with request traffic for every token validation.
+func (db *DB) flushLastSeen() {
+	db.seenMu.Lock()
+	if len(db.pendingSeen) == 0 {
+		db.seenMu.Unlock()
+		return
+	}
+	pending := db.pendingSeen
+	db.pendingSeen = map[string]string{}
+	db.seenMu.Unlock()
+	ctx := context.Background()
+	tx, err := db.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	stmt, err := tx.PrepareContext(ctx, "UPDATE tokens SET last_seen_at = ? WHERE token = ?")
+	if err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	for token, seen := range pending {
+		if _, err := stmt.ExecContext(ctx, seen, token); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			return
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		_ = tx.Rollback()
 	}
 }
 
@@ -115,8 +186,17 @@ func (db *DB) Write(fn func(context.Context, *sql.Tx) error) error {
 
 // WriteCtx runs fn in a serialized write transaction honoring ctx.
 func (db *DB) WriteCtx(ctx context.Context, fn func(context.Context, *sql.Tx) error) error {
+	db.mu.Lock()
+	closed := db.closed
+	db.mu.Unlock()
+	if closed {
+		return errors.New("database closed")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	done := make(chan error, 1)
-	req := writeReq{fn: fn, done: done}
+	req := writeReq{ctx: ctx, fn: fn, done: done}
 	select {
 	case db.wch <- req:
 	case <-ctx.Done():

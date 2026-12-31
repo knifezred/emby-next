@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -104,6 +106,7 @@ func (s *Server) notifyUserDataChanged(uid, movieID int64, ud store.UserData) {
 }
 
 func (s *Server) notifyLibraryChanged() {
+	s.invalidateDataCaches()
 	s.hub.broadcast(0, map[string]any{
 		"MessageType": "LibraryChanged",
 		"Data": map[string]any{
@@ -119,7 +122,18 @@ func (s *Server) notifyLibraryChanged() {
 var wsUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
-	CheckOrigin:     func(r *http.Request) bool { return true },
+	// Native Emby clients send no Origin header; browsers must be same-host.
+	CheckOrigin: func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true
+		}
+		u, err := url.Parse(origin)
+		if err != nil {
+			return false
+		}
+		return strings.EqualFold(u.Host, r.Host)
+	},
 }
 
 // handleWebSocket accepts /embywebsocket connections requiring a valid token
@@ -191,8 +205,7 @@ func (s *Server) wsWriteLoop(c *wsClient) {
 		}
 		// CLI password changes and expiry can invalidate a connection without
 		// going through the HTTP handlers. Check before delivering queued data.
-		sess, _, err := s.db.ValidateToken(context.Background(), c.token)
-		if err != nil || sess.UserID != c.userID {
+		if !s.db.TokenActive(context.Background(), c.token, c.userID) {
 			return
 		}
 		_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))

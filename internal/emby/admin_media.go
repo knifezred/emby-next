@@ -211,43 +211,42 @@ func (s *Server) handleFacets(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	q := r.URL.Query()
-	genres, genreTotal, err := s.collectFacetCounts(ctx, "genres", 500)
+	snap, err := s.loadFacetSnapshot(ctx)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
-	tags, tagTotal, err := s.collectFacetCounts(ctx, "tags", 500)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
-		return
+	genres := snap.genres
+	if len(genres) > 500 {
+		genres = genres[:500]
 	}
-	years, err := s.collectYearFacets(ctx)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
-		return
+	tags := snap.tags
+	if len(tags) > 500 {
+		tags = tags[:500]
 	}
 	start, limit := parsePaging(q, 100, 500)
 	people, peopleTotal, err := s.queryPeople(ctx, strings.TrimSpace(q.Get("Q")), "", "movies", "Descending", start, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, facetsResponse{
 		Genres: genres,
 		Tags:   tags,
-		Years:  years,
+		Years:  snap.years,
 		People: facetPeoplePage{Items: people, Total: peopleTotal, Start: start, Limit: limit},
-		Counts: facetCounts{Genres: genreTotal, Tags: tagTotal, Years: len(years), People: peopleTotal},
+		Counts: facetCounts{Genres: snap.genreTotal, Tags: snap.tagTotal, Years: len(snap.years), People: peopleTotal},
 	})
 }
 
 // serveGenres backs the Emby-compatible GET /Genres using real aggregated data.
 func (s *Server) serveGenres(w http.ResponseWriter, r *http.Request) {
-	genres, total, err := s.collectFacetCounts(r.Context(), "genres", 2000)
+	snap, err := s.loadFacetSnapshot(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
+	genres := snap.genres
 	items := make([]map[string]any, 0, len(genres))
 	for _, g := range genres {
 		items = append(items, map[string]any{
@@ -259,7 +258,7 @@ func (s *Server) serveGenres(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"Items":            items,
-		"TotalRecordCount": total,
+		"TotalRecordCount": snap.genreTotal,
 		"StartIndex":       0,
 	})
 }
@@ -353,7 +352,7 @@ func (s *Server) handleAdminResources(w http.ResponseWriter, r *http.Request) {
 	whereSQL := " WHERE " + strings.Join(where, " AND ")
 	var total int
 	if err := s.db.QueryRow(ctx, "SELECT COUNT(*) FROM movies m"+whereSQL, args...).Scan(&total); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	start, limit := parsePaging(q, 50, 200)
@@ -387,7 +386,7 @@ func (s *Server) handleAdminResources(w http.ResponseWriter, r *http.Request) {
 		query := adminResourceSelect + whereSQL + fmt.Sprintf(" ORDER BY %s %s, m.id %s LIMIT ? OFFSET ?", orderExpr, dir, dir)
 		rows, err := s.db.Query(ctx, query, append(append([]any{}, args...), limit, start)...)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		defer rows.Close()
@@ -400,7 +399,7 @@ func (s *Server) handleAdminResources(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&it.ID, &it.Title, &it.OriginalTitle, &it.Code, &it.NFONum, &year, &rating,
 				&posterVer, &hasNFO, &it.LibraryID, &it.LibraryName, &it.DirPath, &it.CreatedAt, &it.UpdatedAt,
 				&it.Versions, &it.Resources, &it.SegmentedResources, &it.Anomalies, &it.Files, &it.FileBytes); err != nil {
-				writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+				s.writeInternalError(w, r, err)
 				return
 			}
 			if year.Valid {
@@ -416,7 +415,7 @@ func (s *Server) handleAdminResources(w http.ResponseWriter, r *http.Request) {
 			items = append(items, it)
 		}
 		if err := rows.Err(); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 	}
@@ -536,7 +535,7 @@ func (s *Server) handleAdminFiles(w http.ResponseWriter, r *http.Request) {
 		JOIN resources r ON r.id = f.resource_id
 		JOIN versions v ON v.id = r.version_id
 		JOIN movies m ON m.id = r.movie_id`+whereSQL, args...).Scan(&total); err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	q := r.URL.Query()
@@ -563,20 +562,20 @@ func (s *Server) handleAdminFiles(w http.ResponseWriter, r *http.Request) {
 		query := adminFileSelect + whereSQL + fmt.Sprintf(" ORDER BY %s %s, f.id ASC LIMIT ? OFFSET ?", orderExpr, dir)
 		rows, err := s.db.Query(ctx, query, append(append([]any{}, args...), limit, start)...)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 		defer rows.Close()
 		for rows.Next() {
 			it, err := scanAdminFileRow(rows)
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+				s.writeInternalError(w, r, err)
 				return
 			}
 			items = append(items, it)
 		}
 		if err := rows.Err(); err != nil {
-			writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+			s.writeInternalError(w, r, err)
 			return
 		}
 	}
@@ -600,7 +599,7 @@ func (s *Server) handleAdminFileDetail(w http.ResponseWriter, r *http.Request) {
 			writeNotFound(w, "file not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, it)
@@ -669,191 +668,239 @@ type duplicatesResponse struct {
 	File        dupSection[dupFileGroup]  `json:"file"`
 }
 
-func (s *Server) loadDupMovies(ctx context.Context, where string, args ...any) ([]dupMovieItem, error) {
-	rows, err := s.db.Query(ctx, `SELECT m.id, m.title, m.code, m.year, COALESCE(l.name, ''), m.dir_path
-		FROM movies m LEFT JOIN libraries l ON l.id = m.library_id WHERE `+where+` ORDER BY m.id LIMIT 20`, args...)
+func dupTitleComposite(key string, year int) string {
+	return key + "\x1f" + strconv.Itoa(year)
+}
+
+func dupFileComposite(key string, size int64) string {
+	return key + "\x1f" + strconv.FormatInt(size, 10)
+}
+
+func scanDupMovieRow(sc interface{ Scan(...any) error }) (dupMovieItem, error) {
+	var it dupMovieItem
+	var year sql.NullInt64
+	err := sc.Scan(&it.MovieID, &it.Title, &it.Code, &year, &it.LibraryName, &it.Path)
 	if err != nil {
-		return nil, err
+		return it, err
 	}
-	defer rows.Close()
-	out := []dupMovieItem{}
+	if year.Valid {
+		y := int(year.Int64)
+		it.Year = &y
+	}
+	return it, nil
+}
+
+func (s *Server) duplicateCodeGroups(ctx context.Context, limit int) (dupSection[dupCodeGroup], error) {
+	sec := dupSection[dupCodeGroup]{Groups: []dupCodeGroup{}}
+	rows, err := s.db.Query(ctx, `SELECT k, c, total FROM (
+		SELECT lower(code) AS k, COUNT(*) AS c, COUNT(*) OVER() AS total
+		FROM movies WHERE code <> '' GROUP BY lower(code) HAVING COUNT(*) > 1
+	) ORDER BY c DESC, k ASC LIMIT ?`, limit)
+	if err != nil {
+		return sec, err
+	}
+	type grp struct {
+		key   string
+		count int
+	}
+	var groups []grp
+	var total int
 	for rows.Next() {
-		var it dupMovieItem
+		var g grp
+		var t int
+		if err := rows.Scan(&g.key, &g.count, &t); err != nil {
+			rows.Close()
+			return sec, err
+		}
+		total = t
+		groups = append(groups, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return sec, err
+	}
+	if len(groups) == 0 {
+		return sec, nil
+	}
+	sec.TotalGroups = total
+	index := make(map[string]int, len(groups))
+	args := make([]any, 0, len(groups))
+	for i, g := range groups {
+		index[g.key] = i
+		args = append(args, g.key)
+		sec.Groups = append(sec.Groups, dupCodeGroup{Type: "code", Key: g.key, Count: g.count, Items: []dupMovieItem{}})
+	}
+	itemRows, err := s.db.Query(ctx, `SELECT id, title, code, year, library_name, dir_path FROM (
+		SELECT m.id, m.title, m.code, m.year, COALESCE(l.name, '') AS library_name, m.dir_path,
+			ROW_NUMBER() OVER (PARTITION BY lower(m.code) ORDER BY m.id) AS rn
+		FROM movies m LEFT JOIN libraries l ON l.id = m.library_id
+		WHERE lower(m.code) IN (`+placeholders(len(groups))+`)
+	) WHERE rn <= 20 ORDER BY id`, args...)
+	if err != nil {
+		return sec, err
+	}
+	defer itemRows.Close()
+	for itemRows.Next() {
+		it, err := scanDupMovieRow(itemRows)
+		if err != nil {
+			return sec, err
+		}
+		if i, ok := index[strings.ToLower(it.Code)]; ok && len(sec.Groups[i].Items) < 20 {
+			sec.Groups[i].Items = append(sec.Groups[i].Items, it)
+		}
+	}
+	return sec, itemRows.Err()
+}
+
+func (s *Server) duplicateTitleGroups(ctx context.Context, limit int) (dupSection[dupTitleGroup], error) {
+	sec := dupSection[dupTitleGroup]{Groups: []dupTitleGroup{}}
+	rows, err := s.db.Query(ctx, `SELECT k, y, c, total FROM (
+		SELECT lower(trim(title)) AS k, COALESCE(year, 0) AS y, COUNT(*) AS c, COUNT(*) OVER() AS total
+		FROM movies WHERE trim(title) <> '' GROUP BY k, y HAVING COUNT(*) > 1
+	) ORDER BY c DESC, k ASC, y ASC LIMIT ?`, limit)
+	if err != nil {
+		return sec, err
+	}
+	type grp struct {
+		key   string
+		year  int
+		count int
+	}
+	var groups []grp
+	var total int
+	for rows.Next() {
+		var g grp
+		var t int
+		if err := rows.Scan(&g.key, &g.year, &g.count, &t); err != nil {
+			rows.Close()
+			return sec, err
+		}
+		total = t
+		groups = append(groups, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return sec, err
+	}
+	if len(groups) == 0 {
+		return sec, nil
+	}
+	sec.TotalGroups = total
+	index := make(map[string]int, len(groups))
+	args := make([]any, 0, len(groups))
+	for i, g := range groups {
+		index[dupTitleComposite(g.key, g.year)] = i
+		args = append(args, dupTitleComposite(g.key, g.year))
+		sec.Groups = append(sec.Groups, dupTitleGroup{Type: "title", Key: g.key, Year: g.year, Count: g.count, Items: []dupMovieItem{}})
+	}
+	itemRows, err := s.db.Query(ctx, `SELECT id, title, code, year, library_name, dir_path FROM (
+		SELECT m.id, m.title, m.code, m.year, COALESCE(l.name, '') AS library_name, m.dir_path,
+			ROW_NUMBER() OVER (PARTITION BY lower(trim(m.title)), COALESCE(m.year, 0) ORDER BY m.id) AS rn
+		FROM movies m LEFT JOIN libraries l ON l.id = m.library_id
+		WHERE lower(trim(m.title)) || char(31) || COALESCE(m.year, 0) IN (`+placeholders(len(groups))+`)
+	) WHERE rn <= 20 ORDER BY id`, args...)
+	if err != nil {
+		return sec, err
+	}
+	defer itemRows.Close()
+	for itemRows.Next() {
+		it, err := scanDupMovieRow(itemRows)
+		if err != nil {
+			return sec, err
+		}
+		y := 0
+		if it.Year != nil {
+			y = *it.Year
+		}
+		key := dupTitleComposite(strings.ToLower(strings.TrimSpace(it.Title)), y)
+		if i, ok := index[key]; ok && len(sec.Groups[i].Items) < 20 {
+			sec.Groups[i].Items = append(sec.Groups[i].Items, it)
+		}
+	}
+	return sec, itemRows.Err()
+}
+
+func (s *Server) duplicateFileGroups(ctx context.Context, limit int) (dupSection[dupFileGroup], error) {
+	sec := dupSection[dupFileGroup]{Groups: []dupFileGroup{}}
+	rows, err := s.db.Query(ctx, `SELECT k, sz, c, total FROM (
+		SELECT lower(file_name) AS k, size_bytes AS sz, COUNT(DISTINCT resource_id) AS c, COUNT(*) OVER() AS total
+		FROM media_files WHERE size_bytes > 0
+		GROUP BY lower(file_name), size_bytes HAVING COUNT(DISTINCT resource_id) > 1
+	) ORDER BY c DESC, k ASC, sz ASC LIMIT ?`, limit)
+	if err != nil {
+		return sec, err
+	}
+	type grp struct {
+		key   string
+		size  int64
+		count int
+	}
+	var groups []grp
+	var total int
+	for rows.Next() {
+		var g grp
+		var t int
+		if err := rows.Scan(&g.key, &g.size, &g.count, &t); err != nil {
+			rows.Close()
+			return sec, err
+		}
+		total = t
+		groups = append(groups, g)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return sec, err
+	}
+	if len(groups) == 0 {
+		return sec, nil
+	}
+	sec.TotalGroups = total
+	index := make(map[string]int, len(groups))
+	args := make([]any, 0, len(groups))
+	for i, g := range groups {
+		index[dupFileComposite(g.key, g.size)] = i
+		args = append(args, dupFileComposite(g.key, g.size))
+		sec.Groups = append(sec.Groups, dupFileGroup{Type: "file", Key: g.key, Count: g.count, Items: []dupFileItem{}})
+	}
+	itemRows, err := s.db.Query(ctx, `SELECT id, movie_id, movie_title, code, year, library_name, version_name, resource_label, resource_status,
+		file_name, path, segment_no, size_bytes, dir_key FROM (
+		SELECT f.id, m.id AS movie_id, m.title AS movie_title, m.code, m.year, COALESCE(l.name, '') AS library_name,
+			v.name AS version_name, r.label AS resource_label, r.status AS resource_status,
+			f.file_name, f.path, COALESCE(f.segment_no, 0) AS segment_no, f.size_bytes, m.dir_key,
+			ROW_NUMBER() OVER (PARTITION BY lower(f.file_name), f.size_bytes ORDER BY f.id) AS rn
+		FROM media_files f
+		JOIN resources r ON r.id = f.resource_id
+		JOIN versions v ON v.id = r.version_id
+		JOIN movies m ON m.id = r.movie_id
+		LEFT JOIN libraries l ON l.id = m.library_id
+		WHERE lower(f.file_name) || char(31) || f.size_bytes IN (`+placeholders(len(groups))+`)
+	) WHERE rn <= 20 ORDER BY id`, args...)
+	if err != nil {
+		return sec, err
+	}
+	defer itemRows.Close()
+	for itemRows.Next() {
+		var it dupFileItem
 		var year sql.NullInt64
-		if err := rows.Scan(&it.MovieID, &it.Title, &it.Code, &year, &it.LibraryName, &it.Path); err != nil {
-			return nil, err
+		var dirKey string
+		if err := itemRows.Scan(&it.FileID, &it.MovieID, &it.Title, &it.Code, &year, &it.LibraryName,
+			&it.Version, &it.Resource, &it.Status, &it.FileName, &it.Path, &it.Segment, &it.SizeBytes, &dirKey); err != nil {
+			return sec, err
 		}
 		if year.Valid {
 			y := int(year.Int64)
 			it.Year = &y
 		}
-		out = append(out, it)
-	}
-	return out, rows.Err()
-}
-
-func (s *Server) duplicateCodeGroups(ctx context.Context, limit int) (dupSection[dupCodeGroup], error) {
-	sec := dupSection[dupCodeGroup]{Groups: []dupCodeGroup{}}
-	if err := s.db.QueryRow(ctx, `SELECT COUNT(*) FROM (
-		SELECT 1 FROM movies WHERE code <> '' GROUP BY lower(code) HAVING COUNT(*) > 1)`).Scan(&sec.TotalGroups); err != nil {
-		return sec, err
-	}
-	if sec.TotalGroups == 0 {
-		return sec, nil
-	}
-	rows, err := s.db.Query(ctx, `SELECT lower(code) AS k, COUNT(*)
-		FROM movies WHERE code <> '' GROUP BY lower(code) HAVING COUNT(*) > 1
-		ORDER BY COUNT(*) DESC, k ASC LIMIT ?`, limit)
-	if err != nil {
-		return sec, err
-	}
-	type group struct {
-		key   string
-		count int
-	}
-	var groups []group
-	for rows.Next() {
-		var g group
-		if err := rows.Scan(&g.key, &g.count); err != nil {
-			rows.Close()
-			return sec, err
+		if dirKey != "" {
+			it.RelativePath = dirKey + "/" + it.FileName
+		} else {
+			it.RelativePath = it.FileName
 		}
-		groups = append(groups, g)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return sec, err
-	}
-	for _, g := range groups {
-		items, err := s.loadDupMovies(ctx, "lower(m.code) = ?", g.key)
-		if err != nil {
-			return sec, err
+		if i, ok := index[dupFileComposite(strings.ToLower(it.FileName), it.SizeBytes)]; ok && len(sec.Groups[i].Items) < 20 {
+			sec.Groups[i].Items = append(sec.Groups[i].Items, it)
 		}
-		sec.Groups = append(sec.Groups, dupCodeGroup{Type: "code", Key: g.key, Count: g.count, Items: items})
 	}
-	return sec, nil
-}
-
-func (s *Server) duplicateTitleGroups(ctx context.Context, limit int) (dupSection[dupTitleGroup], error) {
-	sec := dupSection[dupTitleGroup]{Groups: []dupTitleGroup{}}
-	if err := s.db.QueryRow(ctx, `SELECT COUNT(*) FROM (
-		SELECT 1 FROM movies WHERE trim(title) <> '' GROUP BY lower(trim(title)), COALESCE(year, 0) HAVING COUNT(*) > 1)`).Scan(&sec.TotalGroups); err != nil {
-		return sec, err
-	}
-	if sec.TotalGroups == 0 {
-		return sec, nil
-	}
-	rows, err := s.db.Query(ctx, `SELECT lower(trim(title)) AS k, COALESCE(year, 0) AS y, COUNT(*)
-		FROM movies WHERE trim(title) <> '' GROUP BY k, y HAVING COUNT(*) > 1
-		ORDER BY COUNT(*) DESC, k ASC, y ASC LIMIT ?`, limit)
-	if err != nil {
-		return sec, err
-	}
-	type group struct {
-		key   string
-		year  int
-		count int
-	}
-	var groups []group
-	for rows.Next() {
-		var g group
-		if err := rows.Scan(&g.key, &g.year, &g.count); err != nil {
-			rows.Close()
-			return sec, err
-		}
-		groups = append(groups, g)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return sec, err
-	}
-	for _, g := range groups {
-		items, err := s.loadDupMovies(ctx, "trim(lower(m.title)) = ? AND COALESCE(m.year, 0) = ?", g.key, g.year)
-		if err != nil {
-			return sec, err
-		}
-		sec.Groups = append(sec.Groups, dupTitleGroup{Type: "title", Key: g.key, Year: g.year, Count: g.count, Items: items})
-	}
-	return sec, nil
-}
-
-func (s *Server) duplicateFileGroups(ctx context.Context, limit int) (dupSection[dupFileGroup], error) {
-	sec := dupSection[dupFileGroup]{Groups: []dupFileGroup{}}
-	if err := s.db.QueryRow(ctx, `SELECT COUNT(*) FROM (
-		SELECT 1 FROM media_files WHERE size_bytes > 0
-		GROUP BY lower(file_name), size_bytes HAVING COUNT(DISTINCT resource_id) > 1)`).Scan(&sec.TotalGroups); err != nil {
-		return sec, err
-	}
-	if sec.TotalGroups == 0 {
-		return sec, nil
-	}
-	rows, err := s.db.Query(ctx, `SELECT lower(file_name) AS k, size_bytes, COUNT(DISTINCT resource_id) AS c
-		FROM media_files WHERE size_bytes > 0
-		GROUP BY lower(file_name), size_bytes HAVING COUNT(DISTINCT resource_id) > 1
-		ORDER BY c DESC, k ASC, size_bytes ASC LIMIT ?`, limit)
-	if err != nil {
-		return sec, err
-	}
-	type group struct {
-		key   string
-		size  int64
-		count int
-	}
-	var groups []group
-	for rows.Next() {
-		var g group
-		if err := rows.Scan(&g.key, &g.size, &g.count); err != nil {
-			rows.Close()
-			return sec, err
-		}
-		groups = append(groups, g)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return sec, err
-	}
-	for _, g := range groups {
-		items := []dupFileItem{}
-		frows, err := s.db.Query(ctx, `SELECT f.id, m.id, m.title, m.code, m.year, COALESCE(l.name, ''), v.name, r.label, r.status,
-			f.file_name, f.path, COALESCE(f.segment_no, 0), f.size_bytes, m.dir_key
-			FROM media_files f
-			JOIN resources r ON r.id = f.resource_id
-			JOIN versions v ON v.id = r.version_id
-			JOIN movies m ON m.id = r.movie_id
-			LEFT JOIN libraries l ON l.id = m.library_id
-			WHERE lower(f.file_name) = ? AND f.size_bytes = ?
-			ORDER BY f.id LIMIT 20`, g.key, g.size)
-		if err != nil {
-			return sec, err
-		}
-		for frows.Next() {
-			var it dupFileItem
-			var year sql.NullInt64
-			var dirKey string
-			if err := frows.Scan(&it.FileID, &it.MovieID, &it.Title, &it.Code, &year, &it.LibraryName, &it.Version, &it.Resource, &it.Status,
-				&it.FileName, &it.Path, &it.Segment, &it.SizeBytes, &dirKey); err != nil {
-				frows.Close()
-				return sec, err
-			}
-			if year.Valid {
-				y := int(year.Int64)
-				it.Year = &y
-			}
-			if dirKey != "" {
-				it.RelativePath = dirKey + "/" + it.FileName
-			} else {
-				it.RelativePath = it.FileName
-			}
-			items = append(items, it)
-		}
-		if err := frows.Err(); err != nil {
-			frows.Close()
-			return sec, err
-		}
-		frows.Close()
-		sec.Groups = append(sec.Groups, dupFileGroup{Type: "file", Key: g.key, Count: g.count, Items: items})
-	}
-	return sec, nil
+	return sec, itemRows.Err()
 }
 
 // GET /EmbyNext/Admin/Duplicates
@@ -869,26 +916,41 @@ func (s *Server) handleAdminDuplicates(w http.ResponseWriter, r *http.Request) {
 	if limit > 100 {
 		limit = 100
 	}
+	s.dupMu.Lock()
+	if entry, ok := s.dupCache[limit]; ok && time.Since(entry.createdAt) < dupCacheTTL {
+		resp := entry.resp
+		s.dupMu.Unlock()
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	s.dupMu.Unlock()
 	codeSec, err := s.duplicateCodeGroups(ctx, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	titleSec, err := s.duplicateTitleGroups(ctx, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
 	fileSec, err := s.duplicateFileGroups(ctx, limit)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "InternalError", err.Error())
+		s.writeInternalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, duplicatesResponse{
+	resp := duplicatesResponse{
 		GeneratedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 		Limit:       limit,
 		Code:        codeSec,
 		Title:       titleSec,
 		File:        fileSec,
-	})
+	}
+	s.dupMu.Lock()
+	if s.dupCache == nil {
+		s.dupCache = map[int]dupCacheEntry{}
+	}
+	s.dupCache[limit] = dupCacheEntry{createdAt: time.Now(), resp: resp}
+	s.dupMu.Unlock()
+	writeJSON(w, http.StatusOK, resp)
 }

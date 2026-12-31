@@ -32,7 +32,7 @@ func newHistoryFixture(t *testing.T) historyFixture {
 		t.Fatal(r)
 	}
 	id := movieIDByDir(t, db, lib.ID, "group/first")
-	u, err := db.CreateUser(ctx, "viewer", "sample", false)
+	u, err := db.CreateUser(ctx, "viewer", "samplepass", false)
 	if err != nil {
 		t.Fatal(err)
 	}

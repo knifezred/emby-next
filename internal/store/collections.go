@@ -11,6 +11,7 @@ import (
 type Collection struct {
 	ID        int64
 	Name      string
+	CreatedBy int64
 	CreatedAt string
 	UpdatedAt string
 }
@@ -38,7 +39,7 @@ func (db *DB) CreateCollection(ctx context.Context, name string, createdBy int64
 			return err
 		}
 		id, _ := res.LastInsertId()
-		c = Collection{ID: id, Name: name, CreatedAt: now, UpdatedAt: now}
+		c = Collection{ID: id, Name: name, CreatedBy: createdBy, CreatedAt: now, UpdatedAt: now}
 		return nil
 	})
 	return c, err
@@ -47,8 +48,8 @@ func (db *DB) CreateCollection(ctx context.Context, name string, createdBy int64
 // GetCollection loads a collection by id.
 func (db *DB) GetCollection(ctx context.Context, id int64) (Collection, error) {
 	var c Collection
-	err := db.QueryRow(ctx, "SELECT id, name, created_at, updated_at FROM collections WHERE id = ?", id).
-		Scan(&c.ID, &c.Name, &c.CreatedAt, &c.UpdatedAt)
+	err := db.QueryRow(ctx, "SELECT id, name, COALESCE(created_by, 0), created_at, updated_at FROM collections WHERE id = ?", id).
+		Scan(&c.ID, &c.Name, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
 	if isNoRows(err) {
 		return Collection{}, ErrNotFound
 	}
@@ -101,21 +102,20 @@ func (db *DB) AddCollectionItems(ctx context.Context, collectionID int64, movieI
 		var maxOrder int
 		_ = tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(sort_order), -1) FROM collection_items WHERE collection_id = ?", collectionID).Scan(&maxOrder)
 		now := Now()
+		stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO collection_items(collection_id, movie_id, sort_order, added_at)
+			SELECT ?, m.id, ?, ? FROM movies m WHERE m.id = ?`)
+		if err != nil {
+			return err
+		}
+		defer stmt.Close()
 		for _, mid := range movieIDs {
-			var movieExists int
-			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM movies WHERE id = ?", mid).Scan(&movieExists); err != nil {
-				return err
-			}
-			if movieExists == 0 {
-				continue
-			}
-			maxOrder++
-			res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO collection_items(collection_id, movie_id, sort_order, added_at) VALUES(?,?,?,?)", collectionID, mid, maxOrder, now)
+			res, err := stmt.ExecContext(ctx, collectionID, maxOrder+1, now, mid)
 			if err != nil {
 				return err
 			}
 			if n, _ := res.RowsAffected(); n > 0 {
 				added++
+				maxOrder++
 			}
 		}
 		if added > 0 {
@@ -140,13 +140,19 @@ func (db *DB) RemoveCollectionItems(ctx context.Context, collectionID int64, mov
 		if exists == 0 {
 			return ErrNotFound
 		}
-		for _, mid := range movieIDs {
-			res, err := tx.ExecContext(ctx, "DELETE FROM collection_items WHERE collection_id = ? AND movie_id = ?", collectionID, mid)
+		if len(movieIDs) > 0 {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(movieIDs)), ",")
+			args := make([]any, 0, len(movieIDs)+1)
+			args = append(args, collectionID)
+			for _, mid := range movieIDs {
+				args = append(args, mid)
+			}
+			res, err := tx.ExecContext(ctx, "DELETE FROM collection_items WHERE collection_id = ? AND movie_id IN ("+ph+")", args...)
 			if err != nil {
 				return err
 			}
 			if n, _ := res.RowsAffected(); n > 0 {
-				removed++
+				removed = int(n)
 			}
 		}
 		if removed > 0 {

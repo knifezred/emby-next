@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+var datePrefixRe = regexp.MustCompile(`^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})`)
+
 func timeParse(layout, value string) (time.Time, error) { return time.Parse(layout, value) }
 
 // NFOPerson is an actor/director/writer parsed from movie.nfo.
@@ -253,8 +255,7 @@ func normalizeDate(s string) string {
 		}
 	}
 	if len(s) >= 10 {
-		re := regexp.MustCompile(`^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})`)
-		if m := re.FindStringSubmatch(s); m != nil {
+		if m := datePrefixRe.FindStringSubmatch(s); m != nil {
 			mm, _ := strconv.Atoi(m[2])
 			dd, _ := strconv.Atoi(m[3])
 			return formatDate(m[1], mm, dd)

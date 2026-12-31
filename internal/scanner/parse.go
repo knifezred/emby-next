@@ -35,6 +35,10 @@ var (
 	codePrefixRe = regexp.MustCompile(`(?i)^([a-z0-9]+)[-_ ](\d{2,6})(?:$|[^0-9])`)
 	// cdMarkerRe matches a terminal positive-integer CD marker preceded by a separator.
 	cdMarkerRe = regexp.MustCompile(`(?i)(?:^|[-_.\s(]+)cd\s*([0-9]+)$`)
+	// Parser helpers are compiled once; NormalizeCode/ExtractCode/stripCode run
+	// for every file during scans.
+	fallbackCodeRe = regexp.MustCompile(`(?i)^([a-z]+)(\d{2,6})$`)
+	codeTokenRe    = regexp.MustCompile(`(?i)([a-z0-9]+)[-_ ](\d{2,6})(?:$|[^0-9])`)
 )
 
 type versionAlias struct {
@@ -74,8 +78,7 @@ func NormalizeCode(s string) string {
 	m := codePrefixRe.FindStringSubmatch(norm)
 	if m == nil {
 		// Fallback: letters directly followed by digits, e.g. IPX967.
-		re := regexp.MustCompile(`(?i)^([a-z]+)(\d{2,6})$`)
-		if m2 := re.FindStringSubmatch(norm); m2 != nil {
+		if m2 := fallbackCodeRe.FindStringSubmatch(norm); m2 != nil {
 			return strings.ToUpper(m2[1]) + "-" + m2[2]
 		}
 		return ""
@@ -89,8 +92,7 @@ func ExtractCode(s string) string {
 		return c
 	}
 	// Look for a code token inside a longer string, e.g. "IPX-967 无码".
-	re := regexp.MustCompile(`(?i)([a-z0-9]+)[-_ ](\d{2,6})(?:$|[^0-9])`)
-	for _, idx := range re.FindAllStringSubmatchIndex(s, -1) {
+	for _, idx := range codeTokenRe.FindAllStringSubmatchIndex(s, -1) {
 		cand := s[idx[2]:idx[3]] + "-" + s[idx[4]:idx[5]]
 		if c := NormalizeCode(cand); c != "" {
 			return c
@@ -115,14 +117,28 @@ func stripCode(stem, code string) string {
 	if digits == "" {
 		return trimSep(stem)
 	}
-	// Match prefix + optional separator + digits at the start, case-insensitively.
-	re := regexp.MustCompile(`(?i)^` + regexp.QuoteMeta(prefix) + `[-_ ]?` + regexp.QuoteMeta(digits))
-	loc := re.FindStringIndex(stem)
-	if loc != nil && loc[0] == 0 {
-		rest := stem[loc[1]:]
-		// A code match must end at a boundary (end or a separator).
-		if rest == "" || isSep(rune(rest[0])) {
-			return trimSep(rest)
+	// Match prefix + optional separator + digits at the start, case-insensitively,
+	// without compiling a regexp for every scanned file.
+	if len(stem) >= len(prefix)+len(digits) && strings.EqualFold(stem[:len(prefix)], prefix) {
+		pos := len(prefix)
+		matched := false
+		// optional single separator followed by digits
+		if pos < len(stem) && (stem[pos] == '-' || stem[pos] == '_' || stem[pos] == ' ') {
+			if len(stem) >= pos+1+len(digits) && stem[pos+1:pos+1+len(digits)] == digits {
+				pos += 1 + len(digits)
+				matched = true
+			}
+		}
+		if !matched && len(stem) >= pos+len(digits) && stem[pos:pos+len(digits)] == digits {
+			pos += len(digits)
+			matched = true
+		}
+		if matched {
+			rest := stem[pos:]
+			// A code match must end at a boundary (end or a separator).
+			if rest == "" || isSep(rune(rest[0])) {
+				return trimSep(rest)
+			}
 		}
 	}
 	// Also accept a bare suffix equal to the prefix (e.g. "IPX-967-strm").
