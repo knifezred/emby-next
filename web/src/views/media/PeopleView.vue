@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { api, movieQuery } from '@/api/client'
 import { toastError } from '@/stores/toast'
 import { fmtNum, initialOf } from '@/utils/format'
+import { personKindLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const LIMIT = 60
@@ -18,10 +19,8 @@ let seq = 0
 let debounceTimer = null
 
 const initialLoading = computed(() => state.total === null && loading.value && !error.value)
-const kindLabels = { actor: '演员', director: '导演', writer: '编剧' }
-
 function kindText(p) {
-  const kinds = (p.kinds || []).map((k) => kindLabels[String(k).toLowerCase()] || k)
+  const kinds = (p.kinds || []).map((k) => personKindLabel(k))
   return kinds.length ? kinds.join(' / ') : '演员'
 }
 

@@ -2,8 +2,10 @@
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { NDataTable, NDrawer, NDrawerContent, NInput, NInputNumber, NModal, NSelect, NSpin } from 'naive-ui'
 import { api, movieQuery } from '@/api/client'
+import { pager } from '@/utils/labels'
 import { toast, toastError } from '@/stores/toast'
 import { fmtNum, fmtTime } from '@/utils/format'
+import { buildMetadataPatch } from '@/utils/metadata'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const PAGE_SIZE = 50
@@ -19,13 +21,7 @@ let loadSeq = 0
 let debounceTimer = null
 let metaSeq = 0
 
-const pagination = computed(() => ({
-  page: page.value,
-  pageSize: PAGE_SIZE,
-  itemCount: total.value,
-  showSizePicker: false,
-  pageSlot: 7,
-}))
+const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
 async function load() {
@@ -100,30 +96,6 @@ const personTypeOptions = [
   { label: '编剧', value: 'Writer' },
 ]
 
-function splitList(text) {
-  const seen = new Set()
-  const out = []
-  for (const raw of String(text || '').split(/[,，、\n]/)) {
-    const v = raw.trim()
-    if (!v) continue
-    const key = v.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push(v)
-  }
-  return out
-}
-
-function normalizePeople(list) {
-  return (list || [])
-    .map((p) => ({
-      name: String((p && p.name) || '').trim(),
-      role: String((p && p.role) || '').trim(),
-      type: String((p && p.type) || 'Actor').trim() || 'Actor',
-    }))
-    .filter((p) => p.name)
-}
-
 function fillForm(md) {
   form.title = md.title || ''
   form.originalTitle = md.originalTitle || ''
@@ -181,81 +153,18 @@ function removePerson(idx) {
   form.people.splice(idx, 1)
 }
 
-function buildPatch() {
-  const md = meta.value
-  if (!md) return null
-  const patch = {}
-
-  const title = form.title.trim()
-  if (!title) return { error: '标题不能为空' }
-  if (title.length > 300) return { error: '标题不能超过 300 个字符' }
-  if (title !== (md.title || '')) patch.title = title
-
-  const originalTitle = form.originalTitle.trim()
-  if (originalTitle.length > 300) return { error: '原标题不能超过 300 个字符' }
-  if (originalTitle !== (md.originalTitle || '')) patch.originalTitle = originalTitle
-
-  const sortTitle = form.sortTitle.trim()
-  if (sortTitle.length > 300) return { error: '排序标题不能超过 300 个字符' }
-  if (sortTitle !== (md.sortTitle || '')) patch.sortTitle = sortTitle
-
-  const overview = form.overview.trim()
-  if (overview.length > 20000) return { error: '简介不能超过 20000 个字符' }
-  if (overview !== (md.overview || '')) patch.overview = overview
-
-  const year = form.year == null || form.year === '' ? 0 : Math.trunc(Number(form.year))
-  if (!Number.isFinite(year) || (year !== 0 && (year < 1800 || year > 2200))) return { error: '年份需为 1800–2200，留空表示清除' }
-  if (year !== Number(md.year || 0)) patch.year = year
-
-  const premiered = form.premiered.trim()
-  if (premiered && !/^\d{4}-\d{2}-\d{2}$/.test(premiered)) return { error: '发行日期格式应为 YYYY-MM-DD' }
-  if (premiered !== (md.premiered || '')) patch.premiered = premiered
-
-  const runtime = form.runtimeMinutes == null || form.runtimeMinutes === '' ? 0 : Math.trunc(Number(form.runtimeMinutes))
-  if (!Number.isFinite(runtime) || runtime < 0 || runtime > 100000) return { error: '时长需为 0–100000 分钟' }
-  if (runtime !== Number(md.runtimeMinutes || 0)) patch.runtimeMinutes = runtime
-
-  const rating = form.rating == null || form.rating === '' ? 0 : Number(form.rating)
-  if (!Number.isFinite(rating) || rating < 0 || rating > 10) return { error: '评分需为 0–10，留空表示清除' }
-  if (rating !== Number(md.rating || 0)) patch.rating = rating
-
-  const officialRating = form.officialRating.trim()
-  if (officialRating.length > 300) return { error: '分级不能超过 300 个字符' }
-  if (officialRating !== (md.officialRating || '')) patch.officialRating = officialRating
-
-  const studio = form.studio.trim()
-  if (studio.length > 300) return { error: '片商不能超过 300 个字符' }
-  if (studio !== (md.studio || '')) patch.studio = studio
-
-  const genres = splitList(form.genresText)
-  if (genres.length > 100 || genres.some((v) => v.length > 100)) return { error: '类型最多 100 项，单项不超过 100 个字符' }
-  if (JSON.stringify(genres) !== JSON.stringify(md.genres || [])) patch.genres = genres
-
-  const tags = splitList(form.tagsText)
-  if (tags.length > 100 || tags.some((v) => v.length > 100)) return { error: '标签最多 100 项，单项不超过 100 个字符' }
-  if (JSON.stringify(tags) !== JSON.stringify(md.tags || [])) patch.tags = tags
-
-  const typedPeople = (form.people || []).filter((p) => String(p.name || '').trim() !== '')
-  if (typedPeople.length > 300) return { error: '演职人员最多 300 条' }
-  const people = normalizePeople(typedPeople)
-  const originalPeople = normalizePeople(md.people || [])
-  if (JSON.stringify(people) !== JSON.stringify(originalPeople)) patch.people = people
-
-  return { patch }
-}
-
 const dirty = computed(() => {
   if (!meta.value) return false
-  // buildPatch performs validation without side effects; invalid input counts as dirty.
-  const res = buildPatch()
-  return !!res.error || Object.keys(res.patch).length > 0
+  // buildMetadataPatch performs validation without side effects; invalid input counts as dirty.
+  const res = buildMetadataPatch(form, meta.value)
+  return !!res.error || Object.keys(res.patch || {}).length > 0
 })
 
 async function save() {
   if (saving.value) return false
   const id = targetId.value
   if (!id || !meta.value) return false
-  const { patch, error } = buildPatch()
+  const { patch, error } = buildMetadataPatch(form, meta.value)
   if (error) {
     toast(error, 'error')
     return false
@@ -289,7 +198,7 @@ function askWriteNfo() {
 async function confirmWriteNfo() {
   if (writing.value || !meta.value) return
   const id = targetId.value
-  const { patch, error } = buildPatch()
+  const { patch, error } = buildMetadataPatch(form, meta.value)
   if (error) {
     toast(error, 'error')
     return
@@ -305,7 +214,10 @@ async function confirmWriteNfo() {
       method: 'POST',
       body: { movieId: id, rescan: writeRescan.value },
     })
-    if (meta.value) meta.value.hasNfo = true
+    if (meta.value) {
+      meta.value.hasNfo = true
+      meta.value.nfoDirty = false
+    }
     const parts = [`已写入 ${res.path || 'movie.nfo'}（${res.bytes || 0} 字节）`]
     if (writeRescan.value) parts.push(res.rescanStarted ? '并已触发增量扫描' : '扫描器忙碌，未触发重扫')
     toast(parts.join('，'), 'success')
@@ -472,6 +384,7 @@ onBeforeUnmount(() => {
               <span v-if="meta.code" class="ad-tag plain mono">{{ meta.code }}</span>
               <span v-if="meta.libraryName" class="ad-tag plain">{{ meta.libraryName }}</span>
               <span class="ad-tag" :class="meta.hasNfo ? 'ok' : 'warn'">{{ meta.hasNfo ? '已有 movie.nfo' : '缺少 movie.nfo' }}</span>
+              <span v-if="meta.nfoDirty" class="ad-tag warn">NFO 待写回</span>
             </div>
             <div class="ad-res-head-actions">
               <a class="ad-btn tiny" :href="`#/item/${meta.id}`" target="_blank" rel="noopener">

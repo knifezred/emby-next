@@ -4,6 +4,7 @@ import { NDataTable, NDrawer, NDrawerContent, NInput, NSelect, NSpin } from 'nai
 import { api, movieQuery } from '@/api/client'
 import { toastError } from '@/stores/toast'
 import { fmtBytes, fmtNum } from '@/utils/format'
+import { pager, versionLabel, resourceLabel, resourceStatusLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const PAGE_SIZE = 50
@@ -47,13 +48,7 @@ let loadSeq = 0
 let debounceTimer = null
 let drawerSeq = 0
 
-const pagination = computed(() => ({
-  page: page.value,
-  pageSize: PAGE_SIZE,
-  itemCount: total.value,
-  showSizePicker: false,
-  pageSlot: 7,
-}))
+const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
 async function loadLibraries() {
@@ -126,20 +121,6 @@ function resetFilters() {
   load()
 }
 
-function versionText(name) {
-  return !name || name === 'Default' ? '默认版本' : name
-}
-
-function resourceText(label) {
-  return !label || label === 'Default' ? '默认' : label
-}
-
-function statusText(status) {
-  if (status === 'ok') return '正常'
-  if (status === 'needs_review') return '待核对'
-  return status || '未知'
-}
-
 /* File detail drawer */
 const drawerOpen = ref(false)
 const drawerRow = ref(null)
@@ -158,9 +139,9 @@ const detailRows = computed(() => {
     ['完整路径', f.path || '—'],
     ['大小', fmtBytes(f.sizeBytes)],
     ['CD 分段', f.segment ? `CD${f.segment}` : (f.segmented ? '分段资源' : '完整资源')],
-    ['版本', versionText(f.versionName)],
-    ['资源', resourceText(f.resourceLabel)],
-    ['资源状态', statusText(f.resourceStatus)],
+    ['版本', versionLabel(f.versionName)],
+    ['资源', resourceLabel(f.resourceLabel)],
+    ['资源状态', resourceStatusLabel(f.resourceStatus)],
     ['媒体库', f.libraryName || '—'],
     ['番号', f.code || '—'],
   ]
@@ -239,8 +220,8 @@ const columns = computed(() => [
     key: 'resourceLabel',
     width: 150,
     render: (row) => h('div', { class: 'ad-cell-title' }, [
-      h('span', null, versionText(row.versionName)),
-      h('span', { class: 'ad-cell-sub mono' }, resourceText(row.resourceLabel)),
+      h('span', null, versionLabel(row.versionName)),
+      h('span', { class: 'ad-cell-sub mono' }, resourceLabel(row.resourceLabel)),
     ]),
   },
   {
@@ -250,7 +231,7 @@ const columns = computed(() => [
     render: (row) => h('span', {
       class: ['ad-tag', row.resourceStatus === 'ok' ? 'ok' : 'warn'],
       title: row.anomalyReason || '',
-    }, statusText(row.resourceStatus)),
+    }, resourceStatusLabel(row.resourceStatus)),
   },
   {
     title: '大小',
@@ -376,9 +357,9 @@ onBeforeUnmount(() => {
           <div class="ad-res-head">
             <div class="ad-res-head-meta">
               <span class="ad-tag plain mono">#{{ detail.id }}</span>
-              <span class="ad-tag plain">{{ versionText(detail.versionName) }} · {{ resourceText(detail.resourceLabel) }}</span>
+              <span class="ad-tag plain">{{ versionLabel(detail.versionName) }} · {{ resourceLabel(detail.resourceLabel) }}</span>
               <span class="ad-tag" :class="detail.resourceStatus === 'ok' ? 'ok' : 'warn'">
-                {{ statusText(detail.resourceStatus) }}
+                {{ resourceStatusLabel(detail.resourceStatus) }}
               </span>
               <span v-if="detail.segmented" class="ad-tag plain">CD 分段</span>
             </div>

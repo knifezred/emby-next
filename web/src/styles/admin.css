@@ -110,18 +110,6 @@
   background: var(--ad-accent);
 }
 .ad-nav-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ad-nav-badge {
-  font-size: 9.5px;
-  line-height: 1;
-  padding: 3px 5px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: var(--ad-text-3);
-  background: rgba(255, 255, 255, 0.03);
-}
-.ad-nav-link.planned { color: var(--ad-text-3); }
-.ad-nav-link.planned .ic { opacity: 0.7; }
-
 .ad-sidebar-foot {
   margin-top: 16px;
   padding-top: 12px;
@@ -734,37 +722,6 @@
 .ad-check input { width: 15px; height: 15px; accent-color: #6ea8ff; }
 .ad-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-/* Planned module */
-.ad-planned { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.ad-planned-desc { font-size: 13px; line-height: 1.75; color: var(--ad-text-2); }
-.ad-api-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.ad-api-list li {
-  padding: 8px 10px;
-  border-radius: 7px;
-  background: #0d1016;
-  border: 1px solid var(--ad-border);
-  font-family: var(--ad-mono);
-  font-size: 11.5px;
-  color: #c6d9ff;
-  word-break: break-all;
-}
-.ad-shortcuts { display: flex; flex-wrap: wrap; gap: 7px; }
-.ad-shortcut {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--ad-border);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--ad-text-2);
-  font-size: 12px;
-  transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
-}
-.ad-shortcut:hover { background: rgba(255, 255, 255, 0.06); color: #fff; border-color: var(--ad-border-strong); }
-.ad-shortcut .ic:last-child { color: var(--ad-text-3); margin-left: 2px; }
-
 /* Storage meter */
 .ad-meter { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
 .ad-meter-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4f8ff0, #7cc4ff); transition: width 300ms var(--ease-out); }
@@ -831,7 +788,6 @@
 .ad-disk-cell .ad-meter { flex: 1; min-width: 70px; }
 .ad-meter.compact { height: 5px; }
 .ad-meter-fill.warn { background: linear-gradient(90deg, #e98a4b, #f3c37e); }
-.ad-mt { margin-top: 14px; }
 
 /* File / duplicate tables */
 .ad-dup-list { display: flex; flex-direction: column; gap: 12px; }

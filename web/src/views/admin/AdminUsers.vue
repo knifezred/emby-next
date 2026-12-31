@@ -59,6 +59,7 @@ async function submitModal() {
   if (modal.type === 'create') {
     const name = modal.name.trim()
     if (!name || !modal.password) { toast('请输入用户名和密码', 'error'); return }
+    if (modal.password.length < 8) { toast('密码至少 8 位', 'error'); return }
     modal.busy = true
     try {
       await api('/EmbyNext/Admin/Users', {
@@ -77,6 +78,7 @@ async function submitModal() {
   }
   if (modal.type === 'password') {
     if (!modal.password) { toast('请输入新密码', 'error'); return }
+    if (modal.password.length < 8) { toast('新密码至少 8 位', 'error'); return }
     modal.busy = true
     try {
       await api(`/EmbyNext/Admin/Users/${modal.user.id}/Password`, {

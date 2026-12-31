@@ -1761,3 +1761,10 @@
   .mc-facet-pill { height: 34px; padding: 0 12px; font-size: 12px; }
   .mc-facet-name { max-width: 150px; }
 }
+
+/* Skip rendering work for off-screen cards/rows; keeps long infinite-scroll
+   DOM trees responsive without a full virtual-list rewrite. */
+.mc-card, .mc-row, .mc-person { content-visibility: auto; }
+.mc-card { contain-intrinsic-size: auto 300px; }
+.mc-row { contain-intrinsic-size: auto 112px; }
+.mc-person { contain-intrinsic-size: auto 64px; }

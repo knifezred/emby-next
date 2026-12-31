@@ -61,7 +61,7 @@ function schedulePoll() {
   clearTimeout(pollTimer)
   if (running.value) {
     wasRunning = true
-    pollTimer = setTimeout(() => load(true), 2500)
+    pollTimer = setTimeout(() => load(true), 5000)
   } else if (wasRunning) {
     wasRunning = false
     toast('媒体库扫描已完成', 'success')

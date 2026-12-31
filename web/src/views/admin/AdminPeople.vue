@@ -4,15 +4,10 @@ import { NDataTable, NInput, NModal } from 'naive-ui'
 import { api, movieQuery } from '@/api/client'
 import { toast, toastError } from '@/stores/toast'
 import { fmtNum } from '@/utils/format'
+import { pager, personKindLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const PAGE_SIZE = 50
-const kindLabels = { actor: '演员', director: '导演', writer: '编剧' }
-
-function kindText(k) {
-  return kindLabels[String(k || '').toLowerCase()] || k
-}
-
 const tab = ref('people')
 
 /* ---------- People ---------- */
@@ -42,13 +37,7 @@ const sortOptions = [
 let peopleSeq = 0
 let debounceTimer = null
 
-const pagination = computed(() => ({
-  page: page.value,
-  pageSize: PAGE_SIZE,
-  itemCount: total.value,
-  showSizePicker: false,
-  pageSlot: 7,
-}))
+const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
 async function loadPeople() {
@@ -114,7 +103,7 @@ const columns = computed(() => [
     render: (row) => h('div', { class: 'ad-cell-title' }, [
       h('div', { class: 'ad-cell-title-main' }, [
         h('span', { class: 'ad-cell-strong' }, row.name),
-        ...(row.kinds || []).map((k) => h('span', { class: 'ad-tag plain tiny' }, kindText(k))),
+        ...(row.kinds || []).map((k) => h('span', { class: 'ad-tag plain tiny' }, personKindLabel(k))),
       ]),
       h('div', { class: 'ad-cell-sub' }, [h('span', { class: 'mono' }, `#${row.id}`)]),
     ]),

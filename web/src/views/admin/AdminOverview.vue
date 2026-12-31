@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '@/api/client'
 import { toast, toastError } from '@/stores/toast'
 import { fmtBytes, fmtNum, fmtTime } from '@/utils/format'
+import { scanStatusLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const loading = ref(true)
@@ -69,7 +70,7 @@ function schedulePoll() {
     wasRunning = true
     pollTimer = setTimeout(async () => {
       await load(true)
-    }, 2500)
+    }, 5000)
   } else if (wasRunning) {
     wasRunning = false
     toast('媒体库扫描已完成', 'success')
@@ -206,7 +207,7 @@ onBeforeUnmount(() => clearTimeout(pollTimer))
                 <tr v-for="r in recentRuns" :key="r.id">
                   <td class="mono">{{ r.id }}</td>
                   <td>{{ r.libraryName || '—' }}</td>
-                  <td><span class="ad-tag" :class="r.status === 'completed' ? 'ok' : (r.status === 'aborted' ? 'warn' : 'bad')">{{ r.status }}</span></td>
+                  <td><span class="ad-tag" :class="r.status === 'completed' ? 'ok' : (r.status === 'aborted' ? 'warn' : 'bad')">{{ scanStatusLabel(r.status) }}</span></td>
                   <td class="mono">{{ fmtTime(r.startedAt) }}</td>
                   <td>{{ runDuration(r) }}</td>
                   <td class="mono">{{ r.moviesAdded }}</td>

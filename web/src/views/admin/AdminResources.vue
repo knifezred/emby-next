@@ -2,64 +2,62 @@
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { NDataTable, NDrawer, NDrawerContent, NInput, NSelect, NSpin } from 'naive-ui'
-import { api, currentUserId, imageURL, movieQuery } from '@/api/client'
+import { api, imageURL, movieQuery } from '@/api/client'
 import { toastError } from '@/stores/toast'
-import { fmtRuntime, fmtTime } from '@/utils/format'
+import { fmtBytes, fmtTime } from '@/utils/format'
+import { pager, versionLabel, resourceLabel, resourceStatusLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const route = useRoute()
 const PAGE_SIZE = 50
 
 const search = ref(String(route.query.q || ''))
-const sortBy = ref('DateCreated')
+const sortBy = ref('dateCreated')
 const order = ref('Descending')
 const page = ref(1)
 const total = ref(0)
 const rows = ref([])
 const loading = ref(false)
+const loadError = ref('')
 
 const sortOptions = [
-  { label: '按入库时间', value: 'DateCreated' },
-  { label: '按标题', value: 'SortName' },
-  { label: '按年份', value: 'ProductionYear' },
-  { label: '按评分', value: 'CommunityRating' },
-  { label: '按时长', value: 'Runtime' },
+  { label: '按入库时间', value: 'dateCreated' },
+  { label: '按标题', value: 'title' },
+  { label: '按番号', value: 'code' },
+  { label: '按年份', value: 'year' },
+  { label: '按评分', value: 'rating' },
+  { label: '按资源数', value: 'resources' },
+  { label: '按文件数', value: 'files' },
+  { label: '按异常数', value: 'anomalies' },
 ]
 
 let loadSeq = 0
 let debounceTimer = null
 let drawerSeq = 0
 
-const pagination = computed(() => ({
-  page: page.value,
-  pageSize: PAGE_SIZE,
-  itemCount: total.value,
-  showSizePicker: false,
-  pageSlot: 7,
-}))
-
+const pagination = computed(() => pager(page.value, PAGE_SIZE, total.value))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
 async function load() {
   const mySeq = ++loadSeq
   loading.value = true
+  loadError.value = ''
   try {
     const qs = movieQuery({
-      Recursive: 'true',
-      IncludeItemTypes: 'Movie',
       StartIndex: (page.value - 1) * PAGE_SIZE,
       Limit: PAGE_SIZE,
       SortBy: sortBy.value,
       SortOrder: order.value,
-      SearchTerm: search.value.trim(),
+      Q: search.value.trim(),
     })
-    const res = await api(`/Users/${currentUserId.value}/Items?${qs}`)
+    const res = await api(`/EmbyNext/Admin/Resources?${qs}`)
     if (mySeq !== loadSeq) return
-    rows.value = (res && res.Items) || []
-    total.value = (res && res.TotalRecordCount) || 0
+    rows.value = (res && res.items) || []
+    total.value = (res && res.totalRecordCount) || 0
   } catch (err) {
     if (mySeq !== loadSeq) return
     if (err && !err.handled) toastError(err)
+    loadError.value = (err && err.message) || '加载失败'
     rows.value = []
     total.value = 0
   } finally {
@@ -103,7 +101,7 @@ const drawerLoading = ref(false)
 const drawerError = ref('')
 const resData = ref(null)
 
-const drawerTitle = computed(() => (drawerRow.value && drawerRow.value.Name) || '资源详情')
+const drawerTitle = computed(() => (drawerRow.value && drawerRow.value.title) || '资源详情')
 const versions = computed(() => (resData.value && resData.value.versions) || [])
 const resourceCount = computed(() => versions.value.reduce((n, v) => n + ((v.resources && v.resources.length) || 0), 0))
 const fileCount = computed(() => versions.value.reduce((n, v) => n + (v.resources || []).reduce((m, r) => m + ((r.files && r.files.length) || 0), 0), 0))
@@ -111,11 +109,10 @@ const drawerMeta = computed(() => {
   const row = drawerRow.value
   if (!row) return []
   const out = []
-  if (row.ProductionYear) out.push(String(row.ProductionYear))
-  if (row.PremiereDate) out.push(String(row.PremiereDate).slice(0, 10))
-  if (row.RunTimeTicks) out.push(fmtRuntime(row.RunTimeTicks))
-  if (row.CommunityRating) out.push(`★ ${Number(row.CommunityRating).toFixed(1)}`)
-  if (resData.value && resData.value.code) out.push(resData.value.code)
+  if (row.year) out.push(String(row.year))
+  if (row.rating) out.push(`★ ${Number(row.rating).toFixed(1)}`)
+  if (row.code) out.push(row.code)
+  if (row.libraryName) out.push(row.libraryName)
   return out
 })
 
@@ -127,7 +124,7 @@ async function openResource(row) {
   drawerError.value = ''
   resData.value = null
   try {
-    const data = await api(`/EmbyNext/Items/${encodeURIComponent(row.Id)}/Resources`)
+    const data = await api(`/EmbyNext/Items/${encodeURIComponent(row.id)}/Resources`)
     if (mySeq !== drawerSeq) return
     resData.value = data
   } catch (err) {
@@ -158,59 +155,87 @@ const columns = computed(() => [
     key: 'poster',
     width: 64,
     render: (row) => h('div', { class: 'ad-thumb-wrap' }, [
-      row.ImageTags && row.ImageTags.Primary
-        ? h('img', { class: 'ad-thumb', src: imageURL(row.Id, 'Primary', 96), loading: 'lazy', alt: '' })
+      row.hasPoster
+        ? h('img', { class: 'ad-thumb', src: imageURL(row.id, 'Primary', 96), loading: 'lazy', alt: '' })
         : h('span', { class: 'ad-thumb-ph' }, [h(AppIcon, { name: 'film', size: 'sm' })]),
     ]),
   },
   {
     title: '影片',
-    key: 'name',
-    minWidth: 280,
+    key: 'title',
+    minWidth: 240,
     render: (row) => h('div', { class: 'ad-cell-title' }, [
       h('div', { class: 'ad-cell-title-main' }, [
-        h('span', { class: 'ad-cell-strong' }, row.Name || `影片 #${row.Id}`),
-        row.ImageTags && row.ImageTags.Primary ? null : h('span', { class: 'ad-tag warn tiny' }, '缺海报'),
+        h('span', { class: 'ad-cell-strong' }, row.title || `影片 #${row.id}`),
+        row.hasPoster ? null : h('span', { class: 'ad-tag warn tiny' }, '缺海报'),
+        row.hasNfo ? null : h('span', { class: 'ad-tag warn tiny' }, '缺 NFO'),
       ]),
       h('div', { class: 'ad-cell-sub' }, [
-        h('span', { class: 'mono' }, `#${row.Id}`),
-        row.OriginalTitle ? h('span', null, row.OriginalTitle) : null,
+        h('span', { class: 'mono' }, `#${row.id}`),
+        row.originalTitle ? h('span', null, row.originalTitle) : null,
       ]),
     ]),
   },
   {
+    title: '番号',
+    key: 'code',
+    width: 120,
+    render: (row) => h('span', { class: 'mono' }, row.code || '—'),
+  },
+  {
     title: '年份',
-    key: 'ProductionYear',
-    width: 76,
-    render: (row) => h('span', { class: 'mono' }, row.ProductionYear || '—'),
+    key: 'year',
+    width: 72,
+    render: (row) => h('span', { class: 'mono' }, row.year || '—'),
   },
   {
     title: '评分',
-    key: 'CommunityRating',
-    width: 82,
-    render: (row) => h('span', { class: 'mono' }, row.CommunityRating ? Number(row.CommunityRating).toFixed(1) : '—'),
+    key: 'rating',
+    width: 76,
+    render: (row) => h('span', { class: 'mono' }, row.rating ? Number(row.rating).toFixed(1) : '—'),
   },
   {
-    title: '时长',
-    key: 'RunTimeTicks',
-    width: 104,
-    render: (row) => h('span', { class: 'mono' }, fmtRuntime(row.RunTimeTicks) || '—'),
+    title: '版本 / 资源',
+    key: 'resources',
+    width: 106,
+    render: (row) => h('span', { class: 'mono', title: `分段资源 ${row.segmentedResources || 0}` }, `${row.versions} / ${row.resources}`),
+  },
+  {
+    title: '文件',
+    key: 'files',
+    width: 118,
+    render: (row) => h('div', { class: 'ad-cell-title' }, [
+      h('span', { class: 'mono' }, String(row.files)),
+      h('span', { class: 'ad-cell-sub mono' }, fmtBytes(row.fileBytes)),
+    ]),
+  },
+  {
+    title: '异常',
+    key: 'anomalies',
+    width: 76,
+    render: (row) => (row.anomalies > 0 ? h('span', { class: 'ad-tag warn' }, row.anomalies) : h('span', { class: 'ad-dim' }, '—')),
+  },
+  {
+    title: '媒体库',
+    key: 'libraryName',
+    width: 110,
+    render: (row) => row.libraryName || '—',
   },
   {
     title: '入库时间',
-    key: 'DateCreated',
+    key: 'createdAt',
     width: 154,
-    render: (row) => h('span', { class: 'mono ad-dim' }, fmtTime(row.DateCreated) || '—'),
+    render: (row) => h('span', { class: 'mono ad-dim' }, fmtTime(row.createdAt) || '—'),
   },
   {
     title: '操作',
     key: 'actions',
-    width: 142,
+    width: 130,
     render: (row) => h('div', { class: 'ad-row-actions' }, [
       h('button', { class: 'ad-btn tiny primary', type: 'button', onClick: stop(() => openResource(row)) }, '资源'),
       h('a', {
         class: 'ad-btn tiny',
-        href: `#/item/${row.Id}`,
+        href: `#/item/${row.id}`,
         target: '_blank',
         rel: 'noopener',
         onClick: (e) => e.stopPropagation(),
@@ -281,21 +306,30 @@ onBeforeUnmount(() => {
       </span>
     </div>
 
-    <div class="ad-panel ad-table-panel">
+    <div v-if="loadError" class="ad-error-block">
+      <AppIcon name="alert" size="lg" />
+      <div><strong>加载失败</strong><p>{{ loadError }}</p></div>
+      <button class="ad-btn" type="button" @click="load">重试</button>
+    </div>
+
+    <div v-else class="ad-panel ad-table-panel">
       <n-data-table
         :columns="columns"
         :data="rows"
         :loading="loading"
         :pagination="pagination"
-        :row-key="(row) => row.Id"
+        :row-key="(row) => row.id"
         :row-props="rowProps"
         remote
         :bordered="false"
         :single-line="true"
-        :scroll-x="920"
+        :scroll-x="1120"
         size="small"
         @update:page="onPage"
       />
+      <div class="ad-panel-foot">
+        资源总表来自后台资源索引接口，展示版本 / 资源 / 文件 / 缺海报 / 缺 NFO 与异常计数；点击行可查看完整资源清单。
+      </div>
     </div>
 
     <n-drawer :show="drawerOpen" :width="560" placement="right" @update:show="(v) => { if (!v) closeDrawer() }">
@@ -306,7 +340,7 @@ onBeforeUnmount(() => {
               <span v-for="(m, i) in drawerMeta" :key="i" class="ad-tag plain">{{ m }}</span>
             </div>
             <div class="ad-res-head-actions">
-              <a class="ad-btn tiny" :href="`#/item/${drawerRow.Id}`" target="_blank" rel="noopener">
+              <a class="ad-btn tiny" :href="`#/item/${drawerRow.id}`" target="_blank" rel="noopener">
                 <AppIcon name="external" size="sm" /> 媒体中心详情
               </a>
             </div>
@@ -334,15 +368,15 @@ onBeforeUnmount(() => {
             <div v-if="versions.length" class="ad-res-versions">
               <section v-for="v in versions" :key="v.id" class="ad-res-version">
                 <header class="ad-res-version-head">
-                  <span class="ad-res-version-name">{{ v.name || '默认版本' }}</span>
+                  <span class="ad-res-version-name">{{ versionLabel(v.name) }}</span>
                   <span class="ad-dim">{{ (v.resources || []).length }} 份资源</span>
                 </header>
                 <article v-for="r in v.resources" :key="r.id" class="ad-res-card">
                   <div class="ad-res-card-head">
-                    <span class="mono ad-res-label">{{ r.label || '默认' }}</span>
+                    <span class="mono ad-res-label">{{ resourceLabel(r.label) }}</span>
                     <span v-if="r.segmented" class="ad-tag plain">CD 分段 {{ (r.files || []).length }} 段</span>
                     <span v-else class="ad-tag plain">完整资源</span>
-                    <span v-if="r.status && r.status !== 'ok'" class="ad-tag warn">待核对 · {{ r.status }}</span>
+                    <span v-if="r.status && r.status !== 'ok'" class="ad-tag warn">{{ resourceStatusLabel(r.status) }}</span>
                   </div>
                   <div v-if="r.anomalyReason" class="ad-res-anomaly">
                     <AppIcon name="alert" size="sm" /> {{ r.anomalyReason }}

@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { api, movieQuery } from '@/api/client'
 import { toastError } from '@/stores/toast'
 import { fmtBytes, fmtNum, fmtTime } from '@/utils/format'
+import { versionLabel, resourceLabel, resourceStatusLabel } from '@/utils/labels'
 import AppIcon from '@/components/common/AppIcon.vue'
 
 const loading = ref(true)
@@ -53,20 +54,6 @@ async function load() {
   } finally {
     loading.value = false
   }
-}
-
-function versionText(name) {
-  return !name || name === 'Default' ? '默认版本' : name
-}
-
-function resourceText(label) {
-  return !label || label === 'Default' ? '默认' : label
-}
-
-function statusText(status) {
-  if (status === 'ok') return '正常'
-  if (status === 'needs_review') return '待核对'
-  return status || '未知'
 }
 
 watch(limit, load)
@@ -201,10 +188,10 @@ onMounted(load)
                     </a>
                     <span v-if="it.code" class="ad-dim mono"> · {{ it.code }}</span>
                   </td>
-                  <td>{{ versionText(it.version) }} <span class="ad-dim mono">{{ resourceText(it.resource) }}</span></td>
+                  <td>{{ versionLabel(it.version) }} <span class="ad-dim mono">{{ resourceLabel(it.resource) }}</span></td>
                   <td>
                     <span class="ad-tag" :class="it.resourceStatus === 'ok' ? 'ok' : 'warn'">
-                      {{ statusText(it.resourceStatus) }}
+                      {{ resourceStatusLabel(it.resourceStatus) }}
                     </span>
                   </td>
                   <td class="mono">{{ fmtBytes(it.sizeBytes) }}</td>
